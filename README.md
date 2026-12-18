@@ -69,8 +69,12 @@ On **Mac / Linux** prefix with `./` — e.g. `./quizbuilder start`.
 
 ## Access from other devices on your network
 
-Run `quizbuilder hostname` (or `./quizbuilder hostname` on Mac/Linux) to list every URL
-where QuizBuilder is reachable on your local network.
+`quizbuilder start` prints two links: one for this computer (`http://localhost:3000`) and one
+for every other device on your network (e.g. `http://192.168.1.20:3000`). Run
+`quizbuilder hostname` (or `./quizbuilder hostname` on Mac/Linux) to see them again.
+
+Starting with `docker compose up` instead? The web container prints the same two links once
+it's ready; add `HOST_LAN_IP=<this computer's address>` to `.env` so it knows the network one.
 
 Students open that URL in their browser — no installation needed on their device.
 

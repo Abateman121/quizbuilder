@@ -56,7 +56,11 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    environment: {}
+    environment:
+      # Shown in the startup message as the link for other devices.
+      # ./quizbuilder start fills it in; set it in .env when using docker compose directly.
+      HOST_LAN_IP: ${HOST_LAN_IP:-}
+      PUBLIC_PORT: "3000"
     networks:
       - external
     ports:

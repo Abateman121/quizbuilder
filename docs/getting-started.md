@@ -68,6 +68,8 @@ ALLOWED_ORIGINS=http://localhost:3000
 | `ADMIN_EMAIL` | `admin@quizbuilder.local` | Seeded admin email |
 | `ADMIN_PASSWORD` | `changeme` | Seeded admin password — **change immediately** |
 
+The web container reads one optional variable: `HOST_LAN_IP`, this computer's address on the network. It only appears in the startup message (`On your network: http://<HOST_LAN_IP>:3000`). `./quizbuilder start` fills it in by itself; set it in `.env` when you run `docker compose up` directly.
+
 ---
 
 ## First Run

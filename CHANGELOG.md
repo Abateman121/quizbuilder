@@ -23,6 +23,7 @@ Tests were too packed: every row carried Edit, Results, Share, Publish and a lon
 - The test list includes `live_game_count` and `last_live_at`.
 
 ### Fixes
+- Startup links: `./quizbuilder start`, `restart`, `update` and `hostname` print both **On this computer** (`http://localhost:3000`) and **On your network** (`http://192.168.x.x:3000`). Before, they could print only `127.0.1.1`, an address no other device can open. The web container prints the same two links when it's ready (set `HOST_LAN_IP` in `.env` when not using the launcher).
 - Sign-in: a wrong password now says so instead of silently reloading the page.
 - The web container's health check passes, and image errors in its log are gone.
 

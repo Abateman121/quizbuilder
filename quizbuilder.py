@@ -155,22 +155,56 @@ def ensure_volumes():
 # ── Network ───────────────────────────────────────────────────────────────────
 
 def get_local_ips():
-    ips = set()
+    """This computer's addresses on the home/school network, best first.
+
+    The address of the default route comes first. Loopback addresses are
+    dropped — including 127.0.1.1, which Debian/Ubuntu map the hostname to and
+    which no other device can reach.
+    """
+    ips = []
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(0)
         s.connect(("10.254.254.254", 1))
-        ips.add(s.getsockname()[0])
+        ips.append(s.getsockname()[0])
         s.close()
     except Exception:
         pass
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
+            ips.append(info[4][0])
     except Exception:
         pass
-    ips.discard("127.0.0.1")
-    return sorted(ips)
+    seen = []
+    for ip in ips:
+        if ip.startswith("127.") or ip in seen:
+            continue
+        seen.append(ip)
+    return seen
+
+
+WEB_PORT = 3000
+
+
+def print_addresses():
+    """The two links people need: this computer, and every other device."""
+    ips = get_local_ips()
+    print(f"  On this computer:  {cyan(f'http://localhost:{WEB_PORT}')}")
+    if ips:
+        print(f"  On your network:   {cyan(f'http://{ips[0]}:{WEB_PORT}')}   {dim('phones, tablets, other computers')}")
+        for ip in ips[1:]:
+            print(f"                     {cyan(f'http://{ip}:{WEB_PORT}')}")
+    else:
+        print(dim("  No network address found — other devices can't reach this computer right now."))
+
+
+def compose_up():
+    """Start the containers, telling the web container this computer's network
+    address so its log can show the link for other devices."""
+    ips = get_local_ips()
+    if ips:
+        os.environ.setdefault("HOST_LAN_IP", ips[0])
+    run("docker compose up -d")
 
 # ── Commands ──────────────────────────────────────────────────────────────────
 
@@ -222,17 +256,13 @@ def cmd_install():
     ok(".env saved.")
 
     step(4, "Starting QuizBuilder…")
-    run("docker compose up -d")
+    compose_up()
 
-    ips = get_local_ips()
     print()
     print("─" * 52)
     ok(bold("QuizBuilder is running!"))
     print()
-    if ips:
-        print("  Open in your browser:")
-        for ip in ips:
-            print("  " + cyan(f"http://{ip}:3000"))
+    print_addresses()
     print()
     print(f"  Log in with: {bold(admin_email)}")
     print()
@@ -241,7 +271,7 @@ def cmd_install():
 def cmd_start():
     _check_installed()
     info("Starting QuizBuilder…")
-    run("docker compose up -d")
+    compose_up()
     ok("QuizBuilder started.")
     _print_urls()
 
@@ -281,7 +311,7 @@ def cmd_update():
     run("docker compose build")
 
     step(4, "Restarting…")
-    run("docker compose up -d")
+    compose_up()
 
     print()
     ok(bold("QuizBuilder updated and restarted."))
@@ -289,17 +319,12 @@ def cmd_update():
 
 
 def cmd_hostname():
-    ips = get_local_ips()
     print()
-    if not ips:
-        warn("No network addresses detected.")
-        return
     print(bold("QuizBuilder is reachable at:"))
     print()
-    for ip in ips:
-        print("  " + cyan(f"http://{ip}:3000"))
+    print_addresses()
     print()
-    print(dim("  Share any of these with users on the same network."))
+    print(dim("  Share the network link with people on the same Wi-Fi or network."))
     print()
 
 
@@ -332,9 +357,9 @@ def _check_installed():
         sys.exit(1)
 
 def _print_urls():
-    ips = get_local_ips()
-    if ips:
-        print("  " + cyan(f"http://{ips[0]}:3000"))
+    print()
+    print_addresses()
+    print()
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
