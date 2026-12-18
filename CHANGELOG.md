@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 — 2026-12-18
+
+- **Opening a test is safe in front of the class.** A test now opens on a new **◎ Overview** tab: how it's used (open to students and its code, handed in, live games, practice app), a **Grade now** banner when answers wait, and one button per use. It never shows the questions or answers; those stay on the **Questions** tab. A test with no questions yet still opens on Questions.
+- **"Assign" is now "Share with students"** — the tab, the list filter and the row chip (**🔗 Open to students**). Old `?tab=assign` links still work.
+
 ## 0.3.0 — 2026-12-18
 
 Tests were too packed: every row carried Edit, Results, Share, Publish and a long menu, and the settings for every way of using a test sat on one page. Now a test is made once and each way of using it has its own place.

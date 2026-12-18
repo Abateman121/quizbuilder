@@ -8,7 +8,7 @@ import { useToast } from "@/components/Toast";
 
 /*
  * The pieces a teacher uses to get students to a test, shown right on the
- * test's Assign and Practice tabs: the code + QR (with a full-screen view for
+ * test's Share with students and Practice app tabs: the code + QR (with a full-screen view for
  * a projector), access codes, and the practice-app QR.
  */
 

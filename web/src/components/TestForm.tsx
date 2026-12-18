@@ -25,12 +25,14 @@ import { CSS } from "@dnd-kit/utilities";
 
 /*
  * A test's page. The questions are made once; each tab is one way to use them:
+ *   Overview      where a test opens: how it's being used, never its questions or
+ *                 answers — safe to have on a projector in front of the class
  *   Questions     write and arrange them
- *   Assign        students take it on their own (code / link) and get scored
+ *   Share with students   they take it on their own (code / link) and get scored
  *   Results       those students' scores, and grading written answers
  *   Live game     play it in class on the big screen
  *   Practice app  students study it offline on their phones
- * The tab is kept in the address (?tab=assign) so lists can link straight to it.
+ * The tab is kept in the address (?tab=share) so lists can link straight to it.
  *
  * - Questions are stored as soon as you press "Save question" (POST/PUT /questions).
  * - Everything else — title, settings, which questions are in which section and in
@@ -69,11 +71,16 @@ type QForm = {
 type Settings = typeof defaultSettings;
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "needs-title";
 
-type Tab = "questions" | "assign" | "results" | "live" | "practice";
+type Activity = {
+  submitted_count: number; in_progress_count: number; awaiting_review_count: number;
+  avg_score_pct: number | null; live_game_count: number; last_live_at: string | null;
+};
+type Tab = "overview" | "questions" | "share" | "results" | "live" | "practice";
 /** `pick` labels the ways to use a test in the "Ready?" choice under the questions. */
 const TABS: { key: Tab; label: string; icon: string; hint: string; pick?: string }[] = [
+  { key: "overview", label: "Overview", icon: "◎", hint: "How this test is being used — no questions or answers shown" },
   { key: "questions", label: "Questions", icon: "✎", hint: "Write and arrange the questions" },
-  { key: "assign", label: "Assign", icon: "📝", hint: "Students take it on their own and get a score", pick: "Assign it" },
+  { key: "share", label: "Share with students", icon: "🔗", hint: "Students take it on their own devices and get a score", pick: "Share with students" },
   { key: "results", label: "Results", icon: "📊", hint: "Scores of students who took it, and grading" },
   { key: "live", label: "Live game", icon: "🎮", hint: "Play it in class on the big screen", pick: "Play it live" },
   { key: "practice", label: "Practice app", icon: "📱", hint: "Students study it offline on their phones", pick: "Practise on phones" },
@@ -495,6 +502,7 @@ export default function TestForm({ testId }: { testId?: string }) {
   const [liveSeconds, setLiveSeconds] = useState(20);
   const [liveBusy, setLiveBusy] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [activity, setActivity] = useState<Activity | null>(null);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState("");
   const [preview, setPreview] = useState(false);
@@ -527,23 +535,27 @@ export default function TestForm({ testId }: { testId?: string }) {
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
-    const t = q.get("tab") as Tab | null;
-    if (t && TABS.some((x) => x.key === t) && testId) setTabState(t);
+    let t = q.get("tab") as string | null;
+    if (t === "assign") t = "share"; // links from before the rename
+    if (t && TABS.some((x) => x.key === t) && testId) setTabState(t as Tab);
     setGradeFirst(q.get("grade") === "1");
   }, [testId]);
 
   function setTab(t: Tab) {
     setTabState(t);
     const base = window.location.pathname;
-    window.history.replaceState(null, "", t === "questions" ? base : `${base}?tab=${t}`);
+    window.history.replaceState(null, "", `${base}?tab=${t}`);
     window.scrollTo({ top: 0 });
   }
 
-  // How many answers wait for grading (shown on the Results tab)
+  // Activity (handed in, to grade, live games) for Overview and the Results badge
   useEffect(() => {
     if (!id) return;
-    api.get("/results/overview")
-      .then((r) => setToGrade(r.data.find((o: any) => o.test_id === id)?.awaiting_review ?? 0))
+    api.get("/tests")
+      .then((r) => {
+        const row = r.data.find((o: any) => o.id === id);
+        if (row) { setActivity(row); setToGrade(row.awaiting_review_count ?? 0); }
+      })
       .catch(() => {});
   }, [id, tab]);
 
@@ -571,6 +583,8 @@ export default function TestForm({ testId }: { testId?: string }) {
             questions: b.questions.filter((bq: any) => bq.question).map((bq: any) => ({ question_id: bq.question_id, data: bq.question })),
           }))
         : [emptyBlock()]);
+      const hasQuestions = t.blocks.some((b: any) => b.questions.length);
+      if (!new URLSearchParams(window.location.search).get("tab")) setTabState(hasQuestions ? "overview" : "questions");
       setLoaded(true);
     }).catch((e) => setLoadError(e?.response?.status === 404 ? "This test doesn't exist any more — it may have been deleted." : "Could not load the test. Check your connection and reload."));
   }, [testId]);
@@ -974,7 +988,7 @@ export default function TestForm({ testId }: { testId?: string }) {
             const disabled = !id && t.key !== "questions";
             const badge =
               t.key === "questions" ? <span className="text-gray-400 font-normal">{total}</span>
-              : t.key === "assign" && published ? <span className="w-1.5 h-1.5 rounded-full bg-green-500" title="Open to students" />
+              : t.key === "share" && published ? <span className="w-1.5 h-1.5 rounded-full bg-green-500" title="Open to students" />
               : t.key === "results" && toGrade > 0 ? <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 rounded-full">✎ {toGrade}</span>
               : t.key === "practice" && settings.practice_enabled ? <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" title="On the practice app" />
               : null;
@@ -1138,8 +1152,80 @@ export default function TestForm({ testId }: { testId?: string }) {
         </div>
       )}
 
-      {/* Assign: students take it on their own */}
-      {tab === "assign" && id && (
+      {/* Overview: safe to project — no questions or answers */}
+      {tab === "overview" && id && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between text-sm text-gray-500">
+            <span>
+              {plural(answerable, "question")} · {plural(totalPoints, "point")}
+              {settings.time_limit_minutes !== "" && <> · {settings.time_limit_minutes} min</>}
+            </span>
+            <span className="text-xs text-gray-400">🔒 Questions and answers stay hidden here — safe to show on a projector</span>
+          </div>
+
+          {toGrade > 0 && (
+            <button onClick={() => { setGradeFirst(true); setTab("results"); }}
+              className="w-full card flex items-center justify-between border-amber-300 bg-amber-50 hover:bg-amber-100 transition text-left">
+              <span className="font-semibold text-amber-900">✎ {plural(toGrade, "answer")} waiting for you to grade</span>
+              <span className="text-sm font-semibold text-amber-800">Grade now →</span>
+            </button>
+          )}
+
+          <div className="grid grid-cols-3 gap-4">
+            {/* Share with students */}
+            <div className="card flex flex-col">
+              <p className="text-2xl">🔗</p>
+              <p className="font-semibold text-gray-900 mt-1">Share with students</p>
+              <p className="text-xs text-gray-500 mt-0.5 flex-1">They take it on their own devices with a code or link, and get a score.</p>
+              <p className="text-sm mt-3">
+                {published
+                  ? <span className="text-green-700 font-medium">● Open · code <span className="font-mono font-bold">{meta.link_token}</span></span>
+                  : <span className="text-gray-400">Not open to students</span>}
+              </p>
+              {activity && activity.submitted_count > 0 && (
+                <button onClick={() => setTab("results")} className="text-xs text-gray-600 hover:text-amber-700 text-left mt-1">
+                  {activity.submitted_count} handed in{activity.avg_score_pct !== null && <> · avg {activity.avg_score_pct}%</>}
+                  {activity.in_progress_count > 0 && <span className="text-blue-600"> · {activity.in_progress_count} taking it now</span>} →
+                </button>
+              )}
+              <button onClick={() => setTab("share")} className={`${published ? "btn-outline" : "btn-primary"} mt-4 justify-center`}>
+                {published ? "Show the code" : "Open it to students"}
+              </button>
+            </div>
+
+            {/* Live game */}
+            <div className="card flex flex-col">
+              <p className="text-2xl">🎮</p>
+              <p className="font-semibold text-gray-900 mt-1">Live game</p>
+              <p className="text-xs text-gray-500 mt-0.5 flex-1">Play it in class on the big screen; students answer on their phones.</p>
+              <p className="text-sm mt-3 text-gray-400">
+                {activity?.live_game_count
+                  ? <>Played {activity.live_game_count === 1 ? "once" : `${activity.live_game_count} times`}</>
+                  : playable ? `${plural(playable, "question")} can be played` : "Needs multiple-choice or true/false questions"}
+              </p>
+              <button onClick={() => setTab("live")} className="btn-outline mt-4 justify-center">Start a live game</button>
+            </div>
+
+            {/* Practice app */}
+            <div className="card flex flex-col">
+              <p className="text-2xl">📱</p>
+              <p className="font-semibold text-gray-900 mt-1">Practice app</p>
+              <p className="text-xs text-gray-500 mt-0.5 flex-1">Students study it offline on their phones. Nothing is scored.</p>
+              <p className="text-sm mt-3">
+                {settings.practice_enabled
+                  ? <span className="text-indigo-700 font-medium">● On the practice app</span>
+                  : <span className="text-gray-400">Off</span>}
+              </p>
+              <button onClick={() => setTab("practice")} className="btn-outline mt-4 justify-center">
+                {settings.practice_enabled ? "Show the QR code" : "Set it up"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Share with students: they take it on their own */}
+      {tab === "share" && id && (
         <div className="space-y-4">
           {published && meta.link_token ? (
             <div className="card space-y-4 border-green-200">
@@ -1155,8 +1241,8 @@ export default function TestForm({ testId }: { testId?: string }) {
             </div>
           ) : (
             <div className="card text-center py-8">
-              <p className="text-3xl mb-2">📝</p>
-              <p className="text-lg font-semibold text-gray-900">Let students take it on their own</p>
+              <p className="text-3xl mb-2">🔗</p>
+              <p className="text-lg font-semibold text-gray-900">Share it with your students</p>
               <p className="text-sm text-gray-500 mt-1 mb-5 max-w-md mx-auto">
                 They open a link or type a short code, answer at their own pace, and their scores land in Results.
                 {meta.link_token && " It was open before — opening it again keeps the same code."}
@@ -1275,7 +1361,7 @@ export default function TestForm({ testId }: { testId?: string }) {
 
       {/* Results of students who took it on their own */}
       {tab === "results" && id && (
-        <TestResults testId={id} title={settings.title} gradeFirst={gradeFirst} onShare={() => setTab("assign")} />
+        <TestResults testId={id} title={settings.title} gradeFirst={gradeFirst} onShare={() => setTab("share")} />
       )}
 
       {/* Live game in class */}

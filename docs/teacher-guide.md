@@ -14,7 +14,7 @@ How to make a test, get it to students, and see how they did.
 
 ### Sections
 
-**＋ Add section** groups questions. A section can have a title and a shared reading text, audio or video shown above every question in it. Sections are also what **Give each student a random selection** picks from (Assign → Question order).
+**＋ Add section** groups questions. A section can have a title and a shared reading text, audio or video shown above every question in it. Sections are also what **Give each student a random selection** picks from (Share with students → Question order).
 
 **Preview** shows the test as a student sees it, with the right answers highlighted.
 
@@ -22,14 +22,16 @@ How to make a test, get it to students, and see how they did.
 
 A test is a set of questions; you can use the same questions in more than one way. Each way has its own tab on the test's page, with only the buttons and settings it needs. Under the questions, **Ready? Pick how you'll use it** takes you to them.
 
+Clicking a test opens its **◎ Overview**: what the test is being used for, with a button for each use. It never shows the questions or answers, so it's safe to open with the projector on. The questions only appear on the **Questions** tab.
+
 | Tab | What it's for |
 |---|---|
-| **📝 Assign** | Students take it on their own and get a score |
+| **🔗 Share with students** | Students take it on their own devices with a code or link, and get a score |
 | **📊 Results** | Scores of students who took it, and grading |
 | **🎮 Live game** | Play it in class on the big screen |
 | **📱 Practice app** | Students study it offline on their phones |
 
-### 📝 Assign — students take it on their own
+### 🔗 Share with students — they take it on their own
 
 **Open it to students** gives the test a short code (e.g. `TZWPVB`). The tab then shows:
 
@@ -67,7 +69,7 @@ They can answer with the keyboard: **A–D** or **1–4** to choose, **T/F** for
 
 ## 4. Results and grading
 
-On the **Tests** page each test shows how it's being used: **📝 Assigned** with how many handed in and the average, **🎮 Played live**, **📱 On the practice app**, and **✎ to grade** when essays (or short answers with no accepted answer) are waiting. Click one of those to jump straight to that tab; the filters above the list show only tests used one way.
+On the **Tests** page each test shows how it's being used: **🔗 Open to students** with how many handed in and the average, **🎮 Played live**, **📱 On the practice app**, and **✎ to grade** when essays (or short answers with no accepted answer) are waiting. Click one of those to jump straight to that tab; the filters above the list show only tests used one way.
 
 A test's **📊 Results** tab (the sidebar's **Results** lists every test with attempts):
 

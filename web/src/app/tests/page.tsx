@@ -14,7 +14,7 @@ import { plural, timeAgo } from "@/lib/questionTypes";
 /*
  * The tests list. A row only says what the test is and how it's being used;
  * everything you do with a test happens on its own page, one tab per use
- * (Assign, Results, Live game, Practice app). Chips on a row jump to that tab.
+ * (Share with students, Results, Live game, Practice app). Chips on a row jump to that tab.
  */
 
 type Test = {
@@ -27,11 +27,11 @@ type Test = {
   live_game_count: number; last_live_at: string | null;
 };
 
-type Filter = "all" | "assigned" | "live" | "practice" | "unused";
+type Filter = "all" | "shared" | "live" | "practice" | "unused";
 
 const FILTERS: { key: Filter; label: string; match: (t: Test) => boolean }[] = [
   { key: "all", label: "All", match: () => true },
-  { key: "assigned", label: "📝 Assigned", match: (t) => !!t.published_at || t.submitted_count > 0 },
+  { key: "shared", label: "🔗 Shared with students", match: (t) => !!t.published_at || t.submitted_count > 0 },
   { key: "live", label: "🎮 Live games", match: (t) => t.live_game_count > 0 },
   { key: "practice", label: "📱 Practice app", match: (t) => t.practice_enabled },
   { key: "unused", label: "Not used yet", match: (t) => !t.published_at && !t.submitted_count && !t.live_game_count && !t.practice_enabled },
@@ -83,9 +83,9 @@ function TestRow({ t, onOpen, onPreview, onClone, onExport, onDelete }: {
             <Chip href={`${base}?tab=results&grade=1`} tone="amber">✎ {t.awaiting_review_count} to grade</Chip>
           )}
           {(t.published_at || t.submitted_count > 0) && (
-            <Chip href={`${base}?tab=${t.submitted_count ? "results" : "assign"}`} tone={t.published_at ? "green" : "gray"}
+            <Chip href={`${base}?tab=${t.submitted_count ? "results" : "share"}`} tone={t.published_at ? "green" : "gray"}
               title={t.published_at ? `Open to students · code ${t.link_token}` : "Closed to new students"}>
-              📝 {t.published_at ? "Assigned" : "Closed"}
+              🔗 {t.published_at ? "Open to students" : "Closed"}
               {t.submitted_count > 0 && <> · {t.submitted_count} handed in{t.avg_score_pct !== null && <> · avg {t.avg_score_pct}%</>}</>}
             </Chip>
           )}

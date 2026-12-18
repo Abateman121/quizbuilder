@@ -17,7 +17,7 @@ logger = logging.getLogger("quizbuilder")
 
 app = FastAPI(
     title="QuizBuilder API",
-    version="0.3.0",
+    version="0.3.1",
     docs_url="/docs",
     redoc_url=None,
 )

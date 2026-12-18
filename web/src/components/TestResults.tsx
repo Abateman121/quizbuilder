@@ -259,7 +259,7 @@ export default function TestResults({ testId, title, gradeFirst = false, onShare
         Scores show up here when students take it on their own, from its code or link.
         Live games show their scores on the big screen instead.
       </p>
-      {onShare && <button onClick={onShare} className="btn-primary">Assign it to students</button>}
+      {onShare && <button onClick={onShare} className="btn-primary">Share it with students</button>}
     </div>
   );
 
