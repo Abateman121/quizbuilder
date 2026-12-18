@@ -75,6 +75,8 @@ for every other device on your network (e.g. `http://192.168.1.20:3000`). Run
 
 Starting with `docker compose up` instead? The web container prints the same two links once
 it's ready; add `HOST_LAN_IP=<this computer's address>` to `.env` so it knows the network one.
+It prints them when the container starts: if nothing changed, `docker compose up` keeps the
+running containers and the links don't show again — `docker compose logs web` shows them.
 
 Students open that URL in their browser — no installation needed on their device.
 
