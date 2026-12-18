@@ -66,6 +66,27 @@ class SessionOut(BaseModel):
     questions: list[QuestionOut]
 
 
+class TestInfoOut(BaseModel):
+    """Public facts a taker sees before starting (GET /take/{link_token}/info)."""
+    title: str
+    description: str | None
+    question_count: int            # questions each taker will get
+    time_limit_minutes: int | None
+    access: str                    # open | code | registered
+    allow_multiple_attempts: bool
+    max_attempts: int | None
+    show_score: str
+    available: bool                # inside the availability window right now
+    available_from: str | None
+    available_until: str | None
+
+
+class ResumeOut(SessionOut):
+    """An in-progress session plus the answers saved so far (GET /{session_id}/resume)."""
+    answers: dict[str, dict]       # question_id → saved value
+    test_title: str
+
+
 class AnswerOut(BaseModel):
     """
     Per-answer detail in the result screen.
@@ -135,6 +156,25 @@ async def _load_session(session_id: str, db: AsyncSession) -> Session:
     return s
 
 
+def _shuffled_options(q: Question, test: Test, session_id: str):
+    """Options as this session sees them: shuffled per session (seeded, so a resume
+    shows the same order) when the test randomizes options."""
+    options = q.options_json
+    if test.randomize_options and isinstance(options, list) and options:
+        options = list(options)
+        random.Random(f"{session_id}:{q.id}").shuffle(options)
+    return options
+
+
+def _taker_question_count(test: Test) -> int:
+    blocks = sorted(test.blocks, key=lambda b: b.order)
+    if test.draw_count and test.draw_count < len(blocks):
+        # Blocks are drawn whole; report the typical count (average block size × draws).
+        sizes = [len(b.block_questions) for b in blocks]
+        return round(sum(sizes) / len(sizes) * test.draw_count) if sizes else 0
+    return sum(len(b.block_questions) for b in blocks)
+
+
 def _resolve_questions(test: Test, randomize: bool, session_id: str | None = None) -> list[str]:
     """Return ordered list of question IDs for this session.
 
@@ -161,6 +201,15 @@ def _resolve_questions(test: Test, randomize: bool, session_id: str | None = Non
     return question_ids
 
 
+def _is_blank(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, dict):
+        text = value.get("text")
+        return text is None or not str(text).strip()
+    return False
+
+
 async def _run_scoring(session: Session, test: Test, db: AsyncSession):
     """Score all answers and compute session totals."""
     q_ids = [sq.question_id for sq in session.session_questions]
@@ -180,6 +229,9 @@ async def _run_scoring(session: Session, test: Test, db: AsyncSession):
         answer = answer_map.get(q_id)
         value = answer.value_json if answer else None
         auto_score, needs_review = score_answer(q, value, test.multiple_select_scoring)
+        if needs_review and _is_blank(value):
+            # A blank open answer can only earn 0 — don't make the teacher grade it.
+            auto_score, needs_review = 0, False
 
         if answer:
             answer.auto_score = auto_score
@@ -211,6 +263,76 @@ async def _run_scoring(session: Session, test: Test, db: AsyncSession):
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
+
+@router.get("/take/{link_token}/info", response_model=TestInfoOut)
+async def test_info(link_token: str, db: AsyncSession = Depends(get_db)):
+    """What a taker sees before pressing Start: title, length, time limit, access rules.
+    Public, like starting a session — gated only by the link token."""
+    test = await _load_published_test(link_token, db)
+    now = datetime.now(timezone.utc)
+    available = not (
+        (test.available_from and now < test.available_from)
+        or (test.available_until and now > test.available_until)
+    )
+    return TestInfoOut(
+        title=test.title,
+        description=test.description,
+        question_count=_taker_question_count(test),
+        time_limit_minutes=test.time_limit_minutes,
+        access=test.access,
+        allow_multiple_attempts=test.allow_multiple_attempts,
+        max_attempts=test.max_attempts,
+        show_score=test.show_score,
+        available=available,
+        available_from=test.available_from.isoformat() if test.available_from else None,
+        available_until=test.available_until.isoformat() if test.available_until else None,
+    )
+
+
+@router.get("/{session_id}/resume", response_model=ResumeOut)
+async def resume_session(session_id: str, db: AsyncSession = Depends(get_db)):
+    """Pick an attempt back up after a reload or a dropped connection: same questions,
+    same order, saved answers. Only active (not submitted, not expired) sessions resume."""
+    session = await _load_session(session_id, db)
+    if session.status != "active":
+        raise HTTPException(status_code=409, detail="This attempt has already been submitted")
+    if session.expires_at and datetime.now(timezone.utc) > session.expires_at:
+        raise HTTPException(status_code=409, detail="Time is up for this attempt")
+
+    test_res = await db.execute(
+        select(Test).where(Test.id == session.test_id)
+        .options(selectinload(Test.blocks).selectinload(TestBlock.block_questions))
+    )
+    test = test_res.scalar_one()
+
+    sqs = sorted(session.session_questions, key=lambda x: x.order)
+    q_ids = [sq.question_id for sq in sqs]
+    q_res = await db.execute(select(Question).where(Question.id.in_(q_ids)))
+    questions = {q.id: q for q in q_res.scalars().all()}
+    q_block = {bq.question_id: b for b in test.blocks for bq in b.block_questions}
+
+    out = []
+    for sq in sqs:
+        q = questions.get(sq.question_id)
+        if not q:
+            continue
+        b = q_block.get(q.id)
+        out.append(QuestionOut(
+            id=q.id, type=q.type, prompt_json=q.prompt_json,
+            options_json=_shuffled_options(q, test, session.id),
+            points=q.points, order=sq.order,
+            block_title=b.title if b else None,
+            context_json=b.context_json if b else None,
+        ))
+    return ResumeOut(
+        id=session.id, test_id=test.id, status=session.status,
+        expires_at=session.expires_at.isoformat() if session.expires_at else None,
+        show_correct_answers=test.show_correct_answers,
+        questions=out,
+        answers={a.question_id: a.value_json for a in session.answers if a.value_json is not None},
+        test_title=test.title,
+    )
+
 
 @router.post("/take/{link_token}", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
 async def start_session(
@@ -343,10 +465,7 @@ async def start_session(
         q = questions[sq.question_id]
         sq_block = q_block_map.get(sq.question_id)
         # Hide correct_answer from taker response
-        options = q.options_json
-        if test.randomize_options and options:
-            options = list(options)
-            random.shuffle(options)
+        options = _shuffled_options(q, test, session.id)
         question_out.append(QuestionOut(
             id=q.id,
             type=q.type,
@@ -490,7 +609,10 @@ async def _build_result(session: Session, test: Test, db: AsyncSession | None = 
     test's show_score / show_correct_answers settings prohibit them.
     """
     show_score = test.show_score == "at_end"
-    show_correct = test.show_correct_answers in ("at_end", "per_question")
+    show_correct = test.show_correct_answers in ("at_end", "per_question") or (
+        # "after_review": reveal once nothing is waiting for a reviewer
+        test.show_correct_answers == "after_review" and session.review_status in ("auto_scored", "reviewed")
+    )
 
     # Load question data for all answered questions
     q_ids = [a.question_id for a in session.answers]
@@ -499,8 +621,10 @@ async def _build_result(session: Session, test: Test, db: AsyncSession | None = 
         result = await db.execute(select(Question).where(Question.id.in_(q_ids)))
         questions = {q.id: q for q in result.scalars().all()}
 
+    # Present answers in the order the taker saw the questions.
+    order = {sq.question_id: sq.order for sq in getattr(session, "session_questions", [])}
     answers_out = []
-    for answer in session.answers:
+    for answer in sorted(session.answers, key=lambda a: order.get(a.question_id, 0)):
         q = questions.get(answer.question_id)
         is_correct = None
         if show_correct and not answer.needs_review:

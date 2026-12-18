@@ -33,6 +33,13 @@ function QrModal({ url, onClose }: { url: string; onClose: () => void }) {
   );
 }
 
+function LobbyQr({ url }: { url: string }) {
+  const [dataUrl, setDataUrl] = useState("");
+  useEffect(() => { QRCode.toDataURL(url, { width: 360, margin: 1, color: { dark: "#111827", light: "#ffffff" } }).then(setDataUrl); }, [url]);
+  // eslint-disable-next-line @next/next/no-img-element
+  return dataUrl ? <img src={dataUrl} alt="Scan to join" className="w-52 h-52 rounded-2xl bg-white p-2" /> : <div className="w-52 h-52 rounded-2xl bg-white/10" />;
+}
+
 type PlayerInLobby = { nickname: string; avatar_color: string };
 type LiveQuestion = { id: string; type: string; prompt_json: any; options_json: any[] | null };
 type LeaderboardEntry = {
@@ -63,7 +70,7 @@ function Avatar({ color, nickname }: { color: string; nickname: string }) {
         style={{ backgroundColor: color }}>
         {nickname[0]?.toUpperCase()}
       </span>
-      <span className="text-sm font-medium text-gray-800 truncate">{nickname}</span>
+      <span className="text-sm font-medium text-white truncate">{nickname}</span>
     </div>
   );
 }
@@ -113,7 +120,41 @@ export default function HostPage() {
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [gameId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Space / Enter / → advance; F toggles full screen (for the projector)
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement;
+      if (["INPUT", "TEXTAREA"].includes(t.tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === " " || e.key === "Enter" || e.key === "ArrowRight") {
+        e.preventDefault();
+        if (gameState?.state === "waiting" && !(gameState.players?.length)) return;
+        if (gameState?.state !== "finished") handleNext();
+      }
+      if (e.key === "f" || e.key === "F") toggleFullscreen();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // Close the question by itself when time is up or everyone has answered
+  const autoClosed = useRef(-1);
+  useEffect(() => {
+    if (!gameState || gameState.state !== "question_active" || advancing) return;
+    const timeUp = (gameState.time_remaining_ms ?? 1) <= 0;
+    const allIn = (gameState.player_count ?? 0) > 0 && (gameState.answered_count ?? 0) >= (gameState.player_count ?? 0);
+    if ((timeUp || allIn) && autoClosed.current !== gameState.question_index) {
+      autoClosed.current = gameState.question_index;
+      handleNext();
+    }
+  }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+
   async function handleNext() {
+    if (advancing) return;
     setAdvancing(true);
     try {
       await api.post(`/live/games/${gameId}/next`);
@@ -141,7 +182,10 @@ export default function HostPage() {
           <Image src="/icon-64.png" alt="QuizBuilder" width={28} height={28} />
           <span className="font-bold text-amber-400">QuizBuilder Live</span>
         </div>
-        <span className="text-sm text-gray-400">{question_count} question{question_count !== 1 ? "s" : ""}</span>
+        <span className="flex items-center gap-4 text-sm text-gray-400">
+          {question_count} question{question_count !== 1 ? "s" : ""} · {time_limit_seconds} s each
+          <button onClick={toggleFullscreen} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white" title="Full screen (F)">⛶ Full screen</button>
+        </span>
       </header>
 
       <div className="flex-1 flex flex-col items-center justify-center gap-8 p-8">
@@ -166,9 +210,12 @@ export default function HostPage() {
 
         {showQr && <QrModal url={`${baseUrl}/live-join?pin=${pin}`} onClose={() => setShowQr(false)} />}
 
-        <div className="bg-white/10 rounded-3xl px-16 py-10 text-center">
-          <p className="text-gray-400 text-sm mb-2 tracking-widest uppercase">Game PIN</p>
-          <p className="text-7xl font-black tracking-[0.2em] text-amber-400 font-mono">{pin}</p>
+        <div className="flex items-center gap-8">
+          <div className="bg-white/10 rounded-3xl px-16 py-10 text-center">
+            <p className="text-gray-400 text-sm mb-2 tracking-widest uppercase">Game PIN</p>
+            <p className="text-7xl font-black tracking-[0.2em] text-amber-400 font-mono">{pin}</p>
+          </div>
+          {baseUrl && <LobbyQr url={`${baseUrl}/live-join?pin=${pin}`} />}
         </div>
 
         <div className="text-center">
@@ -191,13 +238,20 @@ export default function HostPage() {
 
         {error && <p className="text-red-400 text-sm">{error}</p>}
 
-        <button
-          onClick={handleNext}
-          disabled={advancing || (gameState.players?.length ?? 0) === 0}
-          className="px-10 py-4 rounded-2xl text-xl font-bold bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
-        >
-          {advancing ? "Starting…" : "Start Game →"}
-        </button>
+        {(gameState.players?.length ?? 0) === 0 ? (
+          <p className="text-gray-400 flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" /> Waiting for the first player to join…
+          </p>
+        ) : (
+          <button
+            onClick={handleNext}
+            disabled={advancing}
+            className="px-10 py-4 rounded-2xl text-xl font-bold bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
+          >
+            {advancing ? "Starting…" : "Start the game →"}
+          </button>
+        )}
+        <p className="text-xs text-gray-500">Space to continue · F for full screen</p>
       </div>
     </div>
   );
@@ -230,7 +284,7 @@ export default function HostPage() {
             </div>
           )}
 
-          {q?.options_json && q.options_json.length > 0 && (
+          {q?.type !== "true_false" && q?.options_json && q.options_json.length > 0 && (
             <div className="grid grid-cols-2 gap-4 w-full max-w-3xl">
               {q.options_json.map((opt: any, i: number) => (
                 <div key={opt.id}
@@ -263,8 +317,9 @@ export default function HostPage() {
             disabled={advancing}
             className="px-8 py-3 rounded-2xl font-bold bg-white/20 hover:bg-white/30 text-white disabled:opacity-40 transition"
           >
-            {advancing ? "Closing…" : "Close Question →"}
+            {advancing ? "Closing…" : "Show the answer →"}
           </button>
+          <p className="text-xs text-gray-500 -mt-4">Closes by itself when time is up or everyone has answered</p>
         </div>
       </div>
     );
@@ -342,8 +397,9 @@ export default function HostPage() {
             disabled={advancing}
             className="px-10 py-4 rounded-2xl text-lg font-bold bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
           >
-            {advancing ? "Loading…" : question_index + 1 >= question_count ? "Show Final Results →" : "Next Question →"}
+            {advancing ? "Loading…" : question_index + 1 >= question_count ? "Show the final results →" : "Next question →"}
           </button>
+          <p className="text-xs text-gray-500 -mt-3">Space to continue</p>
         </div>
       </div>
     );

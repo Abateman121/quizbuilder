@@ -113,10 +113,9 @@ uvicorn app.main:app --reload
 cd web
 npm install
 
-# Create .env.local
-NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
-
-npm run dev
+# The web app proxies /api/v1 to the API. In Docker that is http://api:8000;
+# for a local API, point it there:
+API_INTERNAL_URL=http://localhost:8000 npm run dev
 ```
 
 ---

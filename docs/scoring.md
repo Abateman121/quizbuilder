@@ -17,7 +17,7 @@ passed    = score_pct >= passing_score_pct  (if a threshold is set)
 |---|---|---|
 | `multiple_choice` | `selected` matches the correct option id → full points | No |
 | `multiple_select` | Depends on the test's `multiple_select_scoring` (all-or-nothing or partial) — see below | No |
-| `true_false` | Case-insensitive string match → full points | No |
+| `true_false` | `true`/`false` match → full points. Older questions that stored an option id (`A`/`B`) as the answer are resolved through the option text | No |
 | `short_text` (with `correct_answer.text`) | Lowercase + trim comparison → full points | No |
 | `short_text` (no `correct_answer`) | Score = null | Yes |
 | `long_text` | Score = null | Yes |
@@ -86,7 +86,7 @@ The `show_correct_answers` field on Test controls when `correct_answer` and `opt
 | `never` | Never — not included in any response |
 | `at_end` | On the result screen after submission |
 | `per_question` | On each `/check` call during the session, and also at end |
-| `after_review` | Only after `review_status == "reviewed"` (**Phase 5.1 — not yet fully implemented**) |
+| `after_review` | Once nothing is waiting for a reviewer (`review_status` is `auto_scored` or `reviewed`) |
 
 The `show_score` field controls whether `score_pct` and `passed` are included:
 
@@ -105,9 +105,9 @@ If a taker did not answer a question (navigated past it without saving), no `Ans
 
 ## Manual Review Flow (Current State)
 
-1. Taker submits → `review_status = "awaiting_review"` if any open answers exist.
-2. Admin/reviewer opens the session in the Results view.
-3. Reviewer reads the answer, assigns a score (0 – max_points), optionally adds a comment.
-4. When all open answers are graded → `review_status = "reviewed"`, `score_pct` is computed.
+1. Taker submits → `review_status = "awaiting_review"` if any open answers exist. A blank open answer is scored 0 straight away and never waits for a reviewer.
+2. The teacher opens **Results** → the test → **To grade** (or follows the "to grade" link on the Tests page).
+3. For each open answer they pick the points (0 … the question's points) and may add a comment — `PUT /results/{session_id}/answers/{question_id}/grade`.
+4. When all open answers are graded → `review_status = "reviewed"`, `score_pct` and `passed` are computed.
 
-> **Note:** The full reviewer UI (Phase 5.1) is planned but not yet built. The `review_status` field and `manual_score` / `reviewer_comment` columns exist and are ready.
+Any answer, including an automatically scored one, can be re-graded the same way ("Change points"); the total is recomputed.

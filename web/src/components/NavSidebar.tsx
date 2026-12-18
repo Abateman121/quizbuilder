@@ -69,7 +69,7 @@ export default function NavSidebar() {
   }
 
   return (
-    <aside className="w-56 min-h-screen bg-white border-r border-gray-200 flex flex-col">
+    <aside className="w-56 h-screen sticky top-0 shrink-0 bg-white border-r border-gray-200 flex flex-col">
       <div className="px-5 py-4 border-b border-gray-100">
         <div className="flex items-center gap-2.5">
           <Image src="/icon-64.png" alt="QuizBuilder" width={28} height={28} className="shrink-0" />

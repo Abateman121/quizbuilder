@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import RichTextEditor from "@/components/RichTextEditor";
-import RichTextViewer, { tiptapToText } from "@/components/RichTextViewer";
+import { tiptapToText } from "@/components/RichTextViewer";
 import { useToast } from "@/components/Toast";
+import TestPreview from "@/components/TestPreview";
+import { ShareDialog } from "@/components/ShareDialog";
+import { ShortcutSheet, isTyping } from "@/components/Shortcuts";
+import { QUESTION_TYPES, typeInfo, plural } from "@/lib/questionTypes";
 import {
   DndContext, closestCenter, KeyboardSensor, PointerSensor,
   useSensor, useSensors, type DragEndEvent,
@@ -16,123 +21,15 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
-// ── Drag-and-drop helpers ─────────────────────────────────────────────────────
-
-const BLOCK_COLORS = ["#f59e0b","#3b82f6","#10b981","#8b5cf6","#f43f5e","#06b6d4","#f97316","#84cc16"];
-
-function SortableItem({
-  id, children,
-}: {
-  id: string;
-  children: (dragHandle: Record<string, unknown>) => React.ReactNode;
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
-  return (
-    <div
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}
-      {...attributes}
-    >
-      {children(listeners ?? {})}
-    </div>
-  );
-}
-
-// ── Block context editor (collapsible) ────────────────────────────────────────
-
-function BlockContextEditor({ value, onChange, editorKey, blockTitle }: {
-  value: any; onChange: (json: any) => void; editorKey: number; blockTitle: string;
-}) {
-  const [open, setOpen] = useState(!!value);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const firstNode = value?.content?.[0];
-  const isMediaContext = firstNode?.type === "audio" || firstNode?.type === "video";
-  const mediaType = firstNode?.type as "audio" | "video" | undefined;
-  const mediaAttrs = isMediaContext ? firstNode.attrs : null;
-
-  async function handleFileUpload(file: File) {
-    setUploading(true);
-    setUploadError("");
-    try {
-      const data = new FormData();
-      data.append("file", file);
-      const res = await api.post("/media", data, { headers: { "Content-Type": "multipart/form-data" } });
-      const { id, mime_type } = res.data;
-      const nodeType = mime_type.startsWith("video/") ? "video" : "audio";
-      onChange({
-        type: "doc",
-        content: [{ type: nodeType, attrs: { media_file_id: id, mime_type, text: blockTitle || "" } }],
-      });
-    } catch {
-      setUploadError("Upload failed");
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  const contextBadge = isMediaContext
-    ? <span className="ml-1 text-amber-600 font-normal">({mediaType})</span>
-    : null;
-
-  return (
-    <div className="border border-gray-100 rounded-lg">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="w-full text-left px-3 py-2 text-xs font-medium text-gray-500 hover:text-gray-700 flex items-center justify-between"
-      >
-        <span>Block context{contextBadge} <span className="font-normal text-gray-400">(optional — shared passage or audio/video shown above all questions)</span></span>
-        <span className="text-gray-400">{open ? "▲" : "▼"}</span>
-      </button>
-      {open && (
-        <div className="px-3 pb-3 pt-3 border-t border-gray-100 space-y-2">
-          {isMediaContext ? (
-            <>
-              <div className="flex items-center gap-2 bg-gray-50 rounded px-3 py-2">
-                <span className="text-gray-500 text-sm">{mediaType === "audio" ? "♪" : "▶"}</span>
-                <span className="flex-1 text-xs text-gray-700">{mediaAttrs?.mime_type}</span>
-                <button type="button" onClick={() => fileInputRef.current?.click()}
-                  className="text-xs text-indigo-600 hover:underline" disabled={uploading}>
-                  {uploading ? "Uploading…" : "Replace"}
-                </button>
-                <button type="button" onClick={() => onChange(null)}
-                  className="text-xs text-red-400 hover:underline">Remove</button>
-              </div>
-              <input ref={fileInputRef} type="file" accept="audio/*,video/*" className="hidden"
-                onChange={async (e) => { const f = e.target.files?.[0]; if (f) await handleFileUpload(f); e.target.value = ""; }} />
-              {uploadError && <p className="text-xs text-red-500">{uploadError}</p>}
-            </>
-          ) : (
-            <>
-              <RichTextEditor
-                key={`ctx-${editorKey}`}
-                value={value}
-                onChange={onChange}
-                placeholder="Passage, instructions, or image shown above all questions in this block…"
-              />
-              <div className="flex items-center justify-between">
-                {value
-                  ? <button type="button" onClick={() => onChange(null)} className="text-xs text-red-400 hover:underline">Clear context</button>
-                  : <span className="text-xs text-gray-400">No context set — block title spoken by TTS on spelling tests.</span>
-                }
-                <button type="button" onClick={() => fileInputRef.current?.click()}
-                  className="text-xs text-indigo-600 hover:underline" disabled={uploading}>
-                  {uploading ? "Uploading…" : "↑ Upload audio / video"}
-                </button>
-              </div>
-              <input ref={fileInputRef} type="file" accept="audio/*,video/*" className="hidden"
-                onChange={async (e) => { const f = e.target.files?.[0]; if (f) await handleFileUpload(f); e.target.value = ""; }} />
-              {uploadError && <p className="text-xs text-red-500">{uploadError}</p>}
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+/*
+ * The test editor.
+ *
+ * - Questions are stored as soon as you press "Save question" (POST/PUT /questions).
+ * - Everything else — title, settings, which questions are in which section and in
+ *   what order — saves itself a moment after each change (PUT /tests/{id}); a new
+ *   test is created on its first save and the URL switches to /tests/{id}.
+ * - Ctrl+S saves right away. Leaving with a save still pending flushes it first.
+ */
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -142,898 +39,1097 @@ type QuestionData = {
   points: number; tags: string[];
 };
 
-type BlockQuestion = { question_id: string; order: number; data: QuestionData };
-type Block = { title: string; context_json: any; questions: BlockQuestion[] };
+type BlockQuestion = { question_id: string; data: QuestionData };
+type Block = { key: string; title: string; context_json: any; questions: BlockQuestion[] };
 
-type QFormState = {
+type Option = { id: string; text: string };
+type QForm = {
   blockIdx: number;
   editingId: string | null;
   type: string;
   prompt_json: any;
-  options: { id: string; text: string }[];
-  correct_answer: string | string[];   // string for MC/TF/short_text, string[] for multiple_select
+  options: Option[];
+  correct: string[];          // option ids; [text] for short answer; ["true"|"false"] for true/false
   explanation_json: any;
+  showExplanation: boolean;
   points: number;
   tags: string;
   media_file_id: string;
   media_mime_type: string;
 };
 
-const QUESTION_TYPES = [
-  "multiple_choice", "multiple_select", "true_false",
-  "short_text", "long_text",
-];
+type Settings = typeof defaultSettings;
+type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "needs-title";
 
 const defaultSettings = {
   title: "", description: "", mode: "async", access: "open",
-  time_limit_minutes: "", allow_multiple_attempts: false, max_attempts: "",
+  time_limit_minutes: "" as string | number, allow_multiple_attempts: false, max_attempts: "" as string | number,
   randomize_questions: false, randomize_options: false,
   show_score: "at_end", show_correct_answers: "never",
-  passing_score_pct: "", multiple_select_scoring: "all_or_nothing",
-  draw_count: "", available_from: "", available_until: "",
+  passing_score_pct: "" as string | number, multiple_select_scoring: "all_or_nothing",
+  draw_count: "" as string | number, available_from: "", available_until: "",
   practice_enabled: false,
 };
 
-function emptyQForm(blockIdx: number): QFormState {
+const CHOICE_TYPES = ["multiple_choice", "multiple_select"];
+const BLOCK_COLORS = ["#f59e0b", "#3b82f6", "#10b981", "#8b5cf6", "#f43f5e", "#06b6d4", "#f97316", "#84cc16"];
+let _key = 0;
+const newKey = () => `b${++_key}`;
+const emptyBlock = (): Block => ({ key: newKey(), title: "", context_json: null, questions: [] });
+
+function optionText(o: any): string {
+  return o?.content_json?.content?.[0]?.content?.[0]?.text ?? "";
+}
+
+function nextOptionId(options: Option[]) {
+  const used = new Set(options.map((o) => o.id.toLowerCase()));
+  for (let i = 0; i < 26; i++) {
+    const id = String.fromCharCode(97 + i);
+    if (!used.has(id)) return id;
+  }
+  return `o${options.length + 1}`;
+}
+
+function tfValue(q: QuestionData): string {
+  const raw = String(q.correct_answer?.value ?? q.correct_answer ?? "").toLowerCase();
+  if (raw === "true" || raw === "false") return raw;
+  const opt = Array.isArray(q.options_json) ? q.options_json.find((o: any) => String(o.id).toLowerCase() === raw) : null;
+  const t = optionText(opt).trim().toLowerCase();
+  if (t === "true" || t === "false") return t;
+  return raw === "a" ? "true" : raw === "b" ? "false" : "";
+}
+
+function emptyForm(blockIdx: number, type = "multiple_choice"): QForm {
   return {
-    blockIdx, editingId: null,
-    type: "multiple_choice",
-    prompt_json: null,
-    options: [{ id: "a", text: "" }, { id: "b", text: "" }],
-    correct_answer: "",
-    explanation_json: null,
-    points: 1, tags: "",
+    blockIdx, editingId: null, type, prompt_json: null,
+    options: [{ id: "a", text: "" }, { id: "b", text: "" }, { id: "c", text: "" }, { id: "d", text: "" }],
+    correct: [], explanation_json: null, showExplanation: false, points: 1, tags: "",
     media_file_id: "", media_mime_type: "",
   };
 }
 
-function questionToForm(blockIdx: number, q: QuestionData): QFormState {
-  const opts = Array.isArray(q.options_json)
-    ? q.options_json.map((o: any) => ({
-        id: o.id,
-        text: o.content_json?.content?.[0]?.content?.[0]?.text ?? "",
-      }))
-    : [];
-  const isMedia = ["audio_prompt", "video_prompt"].includes(q.type);
-  const mediaRef = isMedia && !Array.isArray(q.options_json) ? q.options_json : null;
+function questionToForm(blockIdx: number, q: QuestionData): QForm {
+  const opts: Option[] = Array.isArray(q.options_json) ? q.options_json.map((o: any) => ({ id: String(o.id), text: optionText(o) })) : [];
+  const mediaRef = ["audio_prompt", "video_prompt"].includes(q.type) && !Array.isArray(q.options_json) ? q.options_json : null;
+  let correct: string[] = [];
+  if (q.type === "short_text") correct = q.correct_answer?.text ? [q.correct_answer.text] : [];
+  else if (q.type === "true_false") correct = tfValue(q) ? [tfValue(q)] : [];
+  else if (q.type === "multiple_select") correct = (Array.isArray(q.correct_answer) ? q.correct_answer : q.correct_answer?.values ?? []).map(String);
+  else if (q.correct_answer != null) correct = [String(q.correct_answer?.value ?? q.correct_answer)];
   return {
-    blockIdx, editingId: q.id,
-    type: q.type,
-    prompt_json: q.prompt_json,
-    options: opts.length ? opts : [{ id: "a", text: "" }],
-    correct_answer:
-      q.type === "short_text"
-        ? (q.correct_answer?.text ?? "")
-        : q.type === "multiple_select"
-          ? (Array.isArray(q.correct_answer) ? q.correct_answer : (q.correct_answer?.values ?? []))
-          : (typeof q.correct_answer === "string" ? q.correct_answer : (q.correct_answer?.value ?? "")),
-    explanation_json: q.explanation_json,
-    points: q.points,
-    tags: (q.tags || []).join(", "),
-    media_file_id: mediaRef?.media_file_id ?? "",
-    media_mime_type: mediaRef?.mime_type ?? "",
+    blockIdx, editingId: q.id, type: q.type, prompt_json: q.prompt_json,
+    options: opts.length ? opts : emptyForm(0).options,
+    correct, explanation_json: q.explanation_json, showExplanation: !!q.explanation_json,
+    points: q.points, tags: (q.tags || []).join(", "),
+    media_file_id: mediaRef?.media_file_id ?? "", media_mime_type: mediaRef?.mime_type ?? "",
   };
+}
+
+/** What a question row shows as its answer, e.g. "✓ B", "✓ True", "✓ “Paris”". */
+function answerSummary(q: QuestionData): string {
+  if (q.type === "true_false") { const v = tfValue(q); return v ? `✓ ${v === "true" ? "True" : "False"}` : "No answer set"; }
+  if (q.type === "short_text") return q.correct_answer?.text ? `✓ “${q.correct_answer.text}”` : "Graded by you";
+  if (q.type === "long_text") return "Graded by you";
+  if (!typeInfo(q.type).answerable || !Array.isArray(q.options_json)) return "";
+  const ids: string[] = q.type === "multiple_select"
+    ? (Array.isArray(q.correct_answer) ? q.correct_answer : q.correct_answer?.values ?? []).map(String)
+    : q.correct_answer != null ? [String(q.correct_answer?.value ?? q.correct_answer)] : [];
+  const letters = q.options_json
+    .map((o: any, i: number) => (ids.includes(String(o.id)) ? String.fromCharCode(65 + i) : null))
+    .filter(Boolean);
+  return letters.length ? `✓ ${letters.join(", ")}` : "No answer set";
+}
+
+// ── Small pieces ──────────────────────────────────────────────────────────────
+
+function SortableItem({ id, children }: { id: string; children: (handle: Record<string, unknown>) => React.ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id });
+  return (
+    <div ref={setNodeRef} style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.4 : 1, position: "relative", zIndex: isDragging ? 10 : undefined }}>
+      {/* drag attributes go on the handle only, so the section itself isn't announced as a button */}
+      {children({ ...attributes, ...(listeners ?? {}) })}
+    </div>
+  );
+}
+
+function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <label className="flex items-start gap-3 cursor-pointer select-none py-1">
+      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+        className={`mt-0.5 w-9 h-5 rounded-full shrink-0 transition relative ${checked ? "bg-amber-500" : "bg-gray-300"}`}>
+        <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${checked ? "left-[18px]" : "left-0.5"}`} />
+      </button>
+      <span>
+        <span className="block text-sm font-medium text-gray-800">{label}</span>
+        {hint && <span className="block text-xs text-gray-500">{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+function Choice<T extends string>({ value, onChange, options }: {
+  value: T; onChange: (v: T) => void; options: { value: T; label: string; hint?: string }[];
+}) {
+  return (
+    <div className={`grid gap-2 ${options.length === 2 ? "grid-cols-2" : options.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
+      {options.map((o) => (
+        <button key={o.value} type="button" onClick={() => onChange(o.value)}
+          className={`text-left px-3 py-2 rounded-lg border-2 transition ${value === o.value ? "border-amber-500 bg-amber-50" : "border-gray-200 hover:border-gray-300 bg-white"}`}>
+          <span className={`block text-sm font-semibold ${value === o.value ? "text-amber-800" : "text-gray-800"}`}>{o.label}</span>
+          {o.hint && <span className="block text-xs text-gray-500 leading-snug">{o.hint}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function SettingsCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="card space-y-4">
+      <h3 className="text-sm font-bold text-gray-900">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function SharedContextEditor({ value, onChange, editorKey, blockTitle }: {
+  value: any; onChange: (json: any) => void; editorKey: string; blockTitle: string;
+}) {
+  const [open, setOpen] = useState(!!value);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
+  const first = value?.content?.[0];
+  const media = first?.type === "audio" || first?.type === "video" ? first : null;
+
+  async function upload(file: File) {
+    setUploading(true); setUploadError("");
+    try {
+      const data = new FormData(); data.append("file", file);
+      const res = await api.post("/media", data, { headers: { "Content-Type": "multipart/form-data" } });
+      const { id, mime_type } = res.data;
+      onChange({ type: "doc", content: [{ type: mime_type.startsWith("video/") ? "video" : "audio", attrs: { media_file_id: id, mime_type, text: blockTitle || "" } }] });
+      setOpen(true);
+    } catch { setUploadError("Upload failed — try a smaller audio or video file."); }
+    finally { setUploading(false); }
+  }
+
+  const input = <input ref={fileRef} type="file" accept="audio/*,video/*" className="hidden"
+    onChange={async (e) => { const f = e.target.files?.[0]; if (f) await upload(f); e.target.value = ""; }} />;
+
+  if (!open && !value) return (
+    <div className="flex items-center gap-4 text-xs">
+      <button type="button" onClick={() => setOpen(true)} className="text-gray-500 hover:text-amber-700">＋ Shared reading text</button>
+      <button type="button" onClick={() => fileRef.current?.click()} className="text-gray-500 hover:text-amber-700" disabled={uploading}>
+        {uploading ? "Uploading…" : "＋ Shared audio or video"}
+      </button>
+      <span className="text-gray-400">shown above every question in this section</span>
+      {input}
+    </div>
+  );
+
+  return (
+    <div className="rounded-lg border border-gray-200 bg-gray-50/60 p-3 space-y-2">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-semibold text-gray-600">Shown above every question in this section</span>
+        <button type="button" onClick={() => { onChange(null); setOpen(false); }} className="text-gray-400 hover:text-red-600">Remove</button>
+      </div>
+      {media ? (
+        <div className="flex items-center gap-2 bg-white rounded border border-gray-200 px-3 py-2 text-sm">
+          <span>{media.type === "audio" ? "🔊" : "▶"}</span>
+          <span className="flex-1 text-gray-700">{media.type === "audio" ? "Audio" : "Video"} <span className="text-xs text-gray-400">{media.attrs?.mime_type}</span></span>
+          <button type="button" onClick={() => fileRef.current?.click()} className="text-xs text-amber-700 hover:underline" disabled={uploading}>{uploading ? "Uploading…" : "Replace"}</button>
+        </div>
+      ) : (
+        <RichTextEditor key={`ctx-${editorKey}`} value={value} onChange={onChange} placeholder="A passage, instructions or picture the questions below refer to…" />
+      )}
+      {input}
+      {uploadError && <p className="text-xs text-red-600">{uploadError}</p>}
+    </div>
+  );
+}
+
+// ── Question editor ───────────────────────────────────────────────────────────
+
+function QuestionEditor({ form, setForm, saving, error, onCancel, onSave, editorKey }: {
+  form: QForm; setForm: (f: QForm) => void; saving: boolean; error: string;
+  onCancel: () => void; onSave: (addAnother: boolean) => void; editorKey: number;
+}) {
+  const set = <K extends keyof QForm>(k: K, v: QForm[K]) => setForm({ ...form, [k]: v });
+  const isChoice = CHOICE_TYPES.includes(form.type);
+  const isMedia = ["audio_prompt", "video_prompt"].includes(form.type);
+  const info = typeInfo(form.type);
+  const optionRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const focusOption = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (focusOption.current !== null) { optionRefs.current[focusOption.current]?.focus(); focusOption.current = null; }
+  });
+
+  function changeType(type: string) {
+    let options = form.options;
+    let correct = form.correct;
+    if (CHOICE_TYPES.includes(type)) {
+      if (!CHOICE_TYPES.includes(form.type)) { options = emptyForm(0).options; correct = []; }
+      else if (type === "multiple_choice") correct = correct.slice(0, 1);
+    } else if (type !== form.type) correct = [];
+    setForm({ ...form, type, options, correct });
+  }
+
+  function toggleCorrect(id: string) {
+    if (form.type === "multiple_select") set("correct", form.correct.includes(id) ? form.correct.filter((x) => x !== id) : [...form.correct, id]);
+    else set("correct", [id]);
+  }
+
+  function addOption(after?: number) {
+    const opt = { id: nextOptionId(form.options), text: "" };
+    const options = [...form.options];
+    const at = after === undefined ? options.length : after + 1;
+    options.splice(at, 0, opt);
+    focusOption.current = at;
+    set("options", options);
+  }
+
+  async function uploadMedia(file: File) {
+    const data = new FormData(); data.append("file", file);
+    const res = await api.post("/media", data, { headers: { "Content-Type": "multipart/form-data" } });
+    setForm({ ...form, media_file_id: res.data.id, media_mime_type: res.data.mime_type });
+  }
+
+  const pickable = QUESTION_TYPES.filter((t) => t.pickable || t.value === form.type);
+
+  return (
+    <div
+      className="rounded-xl border-2 border-amber-300 bg-white p-4 space-y-4 shadow-sm"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); onSave(false); }
+        if (e.key === "Escape") { e.preventDefault(); onCancel(); }
+      }}
+    >
+      <div className="flex flex-wrap gap-1.5">
+        {pickable.map((t) => (
+          <button key={t.value} type="button" onClick={() => changeType(t.value)} title={t.hint}
+            className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition ${form.type === t.value ? "bg-gray-900 text-white border-gray-900" : "bg-white text-gray-600 border-gray-200 hover:border-gray-400"}`}>
+            <span className="mr-1 opacity-70">{t.icon}</span>{t.label}
+          </button>
+        ))}
+      </div>
+
+      {form.type !== "divider" ? (
+        <div>
+          <RichTextEditor key={editorKey} value={form.prompt_json} onChange={(json) => set("prompt_json", json)}
+            placeholder={form.type === "passage" ? "The text students read…" : "Type the question…"} />
+        </div>
+      ) : (
+        <p className="text-sm text-gray-500">A section break shows a line between questions. Use sections (below) for titled groups.</p>
+      )}
+
+      {isMedia && (
+        <div className="text-sm">
+          <p className="label">{form.type === "audio_prompt" ? "Audio file" : "Video file"}</p>
+          {form.media_file_id && <p className="text-xs text-green-700 mb-1">✓ Attached ({form.media_mime_type})</p>}
+          <input type="file" accept={form.type === "audio_prompt" ? "audio/*" : "video/*"} className="text-sm"
+            onChange={async (e) => { const f = e.target.files?.[0]; if (f) { try { await uploadMedia(f); } catch { /* shown below */ } } }} />
+        </div>
+      )}
+
+      {isChoice && (
+        <div>
+          <p className="text-xs text-gray-500 mb-2">
+            {form.type === "multiple_select" ? "Tick every right answer." : "Click the circle next to the right answer."}
+            <span className="text-gray-400"> Press Enter in an answer to add another.</span>
+          </p>
+          <div className="space-y-1.5">
+            {form.options.map((opt, i) => {
+              const ok = form.correct.includes(opt.id);
+              return (
+                <div key={opt.id} className={`flex items-center gap-2 rounded-lg border px-2 py-1 transition ${ok ? "border-green-400 bg-green-50" : "border-gray-200"}`}>
+                  <button type="button" onClick={() => toggleCorrect(opt.id)}
+                    title={ok ? "Right answer" : "Mark as right answer"}
+                    aria-label={`Mark answer ${String.fromCharCode(65 + i)} as correct`}
+                    className={`w-6 h-6 shrink-0 flex items-center justify-center border-2 transition ${form.type === "multiple_select" ? "rounded-md" : "rounded-full"} ${ok ? "border-green-500 bg-green-500 text-white" : "border-gray-300 text-transparent hover:border-green-400 hover:text-green-300"}`}>
+                    ✓
+                  </button>
+                  <span className="w-5 text-xs font-bold text-gray-400 text-center">{String.fromCharCode(65 + i)}</span>
+                  <input
+                    ref={(el) => { optionRefs.current[i] = el; }}
+                    value={opt.text}
+                    onChange={(e) => { const o = [...form.options]; o[i] = { ...o[i], text: e.target.value }; set("options", o); }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) { e.preventDefault(); addOption(i); }
+                      if (e.key === "Backspace" && !opt.text && form.options.length > 2) {
+                        e.preventDefault();
+                        focusOption.current = Math.max(0, i - 1);
+                        setForm({ ...form, options: form.options.filter((_, j) => j !== i), correct: form.correct.filter((c) => c !== opt.id) });
+                      }
+                    }}
+                    placeholder={`Answer ${String.fromCharCode(65 + i)}`}
+                    className="flex-1 bg-transparent text-sm py-1 focus:outline-none"
+                  />
+                  {form.options.length > 2 && (
+                    <button type="button" onClick={() => setForm({ ...form, options: form.options.filter((_, j) => j !== i), correct: form.correct.filter((c) => c !== opt.id) })}
+                      className="text-gray-300 hover:text-red-500 px-1" aria-label="Remove answer">✕</button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {form.options.length < 26 && <button type="button" onClick={() => addOption()} className="mt-2 text-xs font-semibold text-amber-700 hover:underline">＋ Add answer</button>}
+        </div>
+      )}
+
+      {form.type === "true_false" && (
+        <div>
+          <p className="text-xs text-gray-500 mb-2">Which is right?</p>
+          <div className="grid grid-cols-2 gap-2 max-w-sm">
+            {["true", "false"].map((v) => (
+              <button key={v} type="button" onClick={() => set("correct", [v])}
+                className={`py-2.5 rounded-lg border-2 text-sm font-semibold transition ${form.correct[0] === v ? "border-green-500 bg-green-50 text-green-800" : "border-gray-200 text-gray-600 hover:border-gray-300"}`}>
+                {form.correct[0] === v && "✓ "}{v === "true" ? "True" : "False"}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {form.type === "short_text" && (
+        <div>
+          <label className="label">Accepted answer</label>
+          <input value={form.correct[0] ?? ""} onChange={(e) => set("correct", e.target.value ? [e.target.value] : [])}
+            className="input w-full max-w-sm" placeholder="e.g. Paris" />
+          <p className="text-xs text-gray-400 mt-1">Matched ignoring capitals. Leave empty to grade each answer yourself.</p>
+        </div>
+      )}
+      {form.type === "long_text" && (
+        <p className="text-xs text-gray-500 bg-gray-50 rounded-lg px-3 py-2">Students write freely. You&apos;ll grade their answers on the Results page.</p>
+      )}
+
+      {info.answerable && (
+        <div className="flex items-end gap-4 flex-wrap">
+          <div>
+            <label className="label">Points</label>
+            <div className="flex items-center">
+              <button type="button" onClick={() => set("points", Math.max(1, form.points - 1))} className="w-8 h-9 border border-gray-300 rounded-l-lg text-gray-500 hover:bg-gray-50">−</button>
+              <input type="number" min={1} value={form.points} onChange={(e) => set("points", Math.max(1, parseInt(e.target.value) || 1))}
+                className="w-12 h-9 border-y border-gray-300 text-center text-sm focus:outline-none" />
+              <button type="button" onClick={() => set("points", form.points + 1)} className="w-8 h-9 border border-gray-300 rounded-r-lg text-gray-500 hover:bg-gray-50">+</button>
+            </div>
+          </div>
+          <div className="flex-1 min-w-[12rem]">
+            <label className="label">Tags <span className="font-normal text-gray-400">optional</span></label>
+            <input value={form.tags} onChange={(e) => set("tags", e.target.value)} className="input w-full" placeholder="grammar, chapter 3" />
+          </div>
+        </div>
+      )}
+
+      {info.answerable && (form.showExplanation ? (
+        <div>
+          <label className="label">Explanation <span className="font-normal text-gray-400">shown after answering, when feedback is on</span></label>
+          <RichTextEditor key={editorKey + 1000} value={form.explanation_json} onChange={(json) => set("explanation_json", json)} placeholder="Why this is the right answer…" />
+        </div>
+      ) : (
+        <button type="button" onClick={() => set("showExplanation", true)} className="text-xs text-gray-500 hover:text-amber-700">＋ Add an explanation</button>
+      ))}
+
+      {error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{error}</p>}
+
+      <div className="flex items-center justify-between pt-1 border-t border-gray-100">
+        <span className="text-xs text-gray-400 pt-3">Ctrl+Enter to save · Esc to cancel</span>
+        <div className="flex items-center gap-2 pt-3">
+          <button type="button" onClick={onCancel} className="btn-ghost px-2">Cancel</button>
+          {!form.editingId && <button type="button" onClick={() => onSave(true)} disabled={saving} className="btn-outline">Save &amp; add another</button>}
+          <button type="button" onClick={() => onSave(false)} disabled={saving} className="btn-primary">{saving ? "Saving…" : "Save question"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function validate(form: QForm): string {
+  const prompt = tiptapToText(form.prompt_json).trim();
+  const hasImage = JSON.stringify(form.prompt_json ?? {}).includes('"image"');
+  if (form.type !== "divider" && !prompt && !hasImage && !["audio_prompt", "video_prompt"].includes(form.type))
+    return form.type === "passage" ? "Write the passage first." : "Write the question first.";
+  if (CHOICE_TYPES.includes(form.type)) {
+    const filled = form.options.filter((o) => o.text.trim());
+    if (filled.length < 2) return "Give at least two answers to choose from.";
+    const right = form.correct.filter((id) => filled.some((o) => o.id === id));
+    if (!right.length) return form.type === "multiple_select" ? "Tick at least one right answer." : "Mark the right answer — click its circle.";
+  }
+  if (form.type === "true_false" && !form.correct.length) return "Choose whether the answer is True or False.";
+  return "";
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-type Props = { testId?: string };
-
-export default function TestForm({ testId }: Props) {
+export default function TestForm({ testId }: { testId?: string }) {
   const router = useRouter();
   const toast = useToast();
-  const [settings, setSettings] = useState(defaultSettings);
-  const [blocks, setBlocks] = useState<Block[]>([{ title: "", context_json: null, questions: [] }]);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [hasChanges, setHasChanges] = useState(false);
+  const [id, setId] = useState<string | undefined>(testId);
+  const [loaded, setLoaded] = useState(!testId);
+  const [loadError, setLoadError] = useState("");
+  const [settings, setSettings] = useState<Settings>(defaultSettings);
+  const [blocks, setBlocks] = useState<Block[]>([emptyBlock()]);
+  const [meta, setMeta] = useState<{ published_at: string | null; link_token: string | null }>({ published_at: null, link_token: null });
+  const [tab, setTab] = useState<"questions" | "settings">("questions");
+  const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveError, setSaveError] = useState("");
+  const [preview, setPreview] = useState(false);
+  const [share, setShare] = useState(false);
+  const [publishing, setPublishing] = useState(false);
 
-  const [qForm, setQForm] = useState<QFormState | null>(null);
+  const [qForm, setQForm] = useState<QForm | null>(null);
   const [qSaving, setQSaving] = useState(false);
   const [qError, setQError] = useState("");
   const [editorKey, setEditorKey] = useState(0);
-  const [formOpenCount, setFormOpenCount] = useState(0);
-  const inlineFormRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
 
-  const [importingQuestions, setImportingQuestions] = useState(false);
-  const [importQMsg, setImportQMsg] = useState("");
-  const importQRef = useRef<HTMLInputElement>(null);
+  // Latest state for the save routine (it runs from timers and key handlers)
+  const latest = useRef({ settings, blocks, id });
+  latest.current = { settings, blocks, id };
+  const [changeTick, setChangeTick] = useState(0);
+  const saving = useRef<Promise<boolean> | null>(null);
+  const again = useRef(false);
 
-  const isRandomMode = !!settings.draw_count;
-  const totalQuestions = blocks.reduce((n, b) => n + b.questions.length, 0);
+  const touch = useCallback(() => setChangeTick((t) => t + 1), []);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  // Warn before closing tab with unsaved changes
-  useEffect(() => {
-    if (!hasChanges) return;
-    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [hasChanges]);
-
-  // Scroll inline form into view whenever it opens
-  useEffect(() => {
-    if (formOpenCount > 0) {
-      setTimeout(() => inlineFormRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
-    }
-  }, [formOpenCount]);
+  // ── Load ─────────────────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (!testId) return;
+    if (!testId) { setTimeout(() => titleRef.current?.focus(), 50); return; }
     api.get(`/tests/${testId}`).then((r) => {
       const t = r.data;
       setSettings({
-        title: t.title, description: t.description ?? "",
-        mode: t.mode, access: t.access,
-        time_limit_minutes: t.time_limit_minutes ?? "",
-        allow_multiple_attempts: t.allow_multiple_attempts,
-        max_attempts: t.max_attempts ?? "",
-        randomize_questions: t.randomize_questions,
-        randomize_options: t.randomize_options,
-        show_score: t.show_score, show_correct_answers: t.show_correct_answers,
-        passing_score_pct: t.passing_score_pct ?? "",
-        multiple_select_scoring: t.multiple_select_scoring,
-        draw_count: t.draw_count ?? "",
+        title: t.title, description: t.description ?? "", mode: t.mode, access: t.access,
+        time_limit_minutes: t.time_limit_minutes ?? "", allow_multiple_attempts: t.allow_multiple_attempts,
+        max_attempts: t.max_attempts ?? "", randomize_questions: t.randomize_questions,
+        randomize_options: t.randomize_options, show_score: t.show_score,
+        show_correct_answers: t.show_correct_answers, passing_score_pct: t.passing_score_pct ?? "",
+        multiple_select_scoring: t.multiple_select_scoring, draw_count: t.draw_count ?? "",
         available_from: t.available_from ? t.available_from.slice(0, 16) : "",
         available_until: t.available_until ? t.available_until.slice(0, 16) : "",
         practice_enabled: t.practice_enabled ?? false,
       });
-      setBlocks(
-        t.blocks.length > 0
-          ? t.blocks.map((b: any) => ({
-              title: b.title ?? "",
-              context_json: b.context_json ?? null,
-              questions: b.questions.map((bq: any) => ({
-                question_id: bq.question_id,
-                order: bq.order,
-                data: bq.question,
-              })),
-            }))
-          : [{ title: "", context_json: null, questions: [] }]
-      );
-      // Reset after loading so only user edits trigger the unsaved warning
-      setHasChanges(false);
-    });
-  }, [testId]); // eslint-disable-line react-hooks/exhaustive-deps
+      setMeta({ published_at: t.published_at, link_token: t.link_token });
+      setBlocks(t.blocks.length
+        ? t.blocks.map((b: any) => ({
+            key: newKey(), title: b.title ?? "", context_json: b.context_json ?? null,
+            questions: b.questions.filter((bq: any) => bq.question).map((bq: any) => ({ question_id: bq.question_id, data: bq.question })),
+          }))
+        : [emptyBlock()]);
+      setLoaded(true);
+    }).catch((e) => setLoadError(e?.response?.status === 404 ? "This test doesn't exist any more — it may have been deleted." : "Could not load the test. Check your connection and reload."));
+  }, [testId]);
 
-  // ── Block management ───────────────────────────────────────────────────────
+  // ── Save ─────────────────────────────────────────────────────────────────
 
-  function addBlock() {
-    setBlocks([...blocks, { title: "", context_json: null, questions: [] }]);
-    setHasChanges(true);
-  }
-
-  function removeBlock(i: number) {
-    if (qForm?.blockIdx === i) setQForm(null);
-    setBlocks(blocks.filter((_, idx) => idx !== i));
-    setHasChanges(true);
-  }
-
-  function removeQuestionFromBlock(blockIdx: number, qId: string) {
-    if (qForm?.editingId === qId) setQForm(null);
-    setBlocks(blocks.map((b, i) =>
-      i !== blockIdx ? b : { ...b, questions: b.questions.filter((q) => q.question_id !== qId) }
-    ));
-    setHasChanges(true);
-  }
-
-  function handleBlockDragEnd(event: DragEndEvent) {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    setBlocks((prev) => {
-      const oldIdx = prev.findIndex((_, i) => `blk-${i}` === active.id);
-      const newIdx = prev.findIndex((_, i) => `blk-${i}` === over.id);
-      if (oldIdx < 0 || newIdx < 0) return prev;
-      return arrayMove(prev, oldIdx, newIdx);
-    });
-    setHasChanges(true);
-  }
-
-  function handleQuestionDragEnd(blockIdx: number, event: DragEndEvent) {
-    const { active, over } = event;
-    if (!over || active.id === over.id) return;
-    setBlocks((prev) => prev.map((b, i) => {
-      if (i !== blockIdx) return b;
-      const oldIdx = b.questions.findIndex((q) => q.question_id === active.id);
-      const newIdx = b.questions.findIndex((q) => q.question_id === over.id);
-      if (oldIdx < 0 || newIdx < 0) return b;
-      return { ...b, questions: arrayMove(b.questions, oldIdx, newIdx) };
-    }));
-    setHasChanges(true);
-  }
-
-  // ── Duplicate question ─────────────────────────────────────────────────────
-
-  async function duplicateQuestion(blockIdx: number, q: QuestionData) {
-    try {
-      const hasOptions = ["multiple_choice", "multiple_select", "true_false"].includes(q.type);
-      const isMedia = ["audio_prompt", "video_prompt"].includes(q.type);
-      const payload: any = {
-        type: q.type,
-        prompt_json: q.prompt_json,
-        points: q.points,
-        tags: q.tags,
-        explanation_json: q.explanation_json || undefined,
-      };
-      if (hasOptions) {
-        payload.options = Array.isArray(q.options_json)
-          ? q.options_json.map((o: any) => ({
-              id: o.id,
-              text: o.content_json?.content?.[0]?.content?.[0]?.text ?? "",
-            }))
-          : [];
-        payload.correct_answer = q.correct_answer || null;
-      }
-      if (q.type === "short_text") {
-        payload.correct_answer = q.correct_answer?.text ? { text: q.correct_answer.text } : null;
-      }
-      if (isMedia && !Array.isArray(q.options_json)) {
-        payload.media_ref = q.options_json;
-      }
-      const res = await api.post("/questions", payload);
-      const created: QuestionData = res.data;
-      setBlocks((prev) => prev.map((b, i) => {
-        if (i !== blockIdx) return b;
-        const srcIdx = b.questions.findIndex((bq) => bq.question_id === q.id);
-        const insertAt = srcIdx >= 0 ? srcIdx + 1 : b.questions.length;
-        const qs = [...b.questions];
-        qs.splice(insertAt, 0, { question_id: created.id, order: insertAt, data: created });
-        return { ...b, questions: qs };
-      }));
-      setHasChanges(true);
-    } catch {
-      // silent — user can retry
-    }
-  }
-
-  // ── Inline question form ───────────────────────────────────────────────────
-
-  function openNewQuestion(blockIdx: number) {
-    setQError("");
-    setEditorKey((k) => k + 1);
-    setQForm(emptyQForm(blockIdx));
-    setFormOpenCount((c) => c + 1);
-  }
-
-  function openEditQuestion(blockIdx: number, q: QuestionData) {
-    setQError("");
-    setEditorKey((k) => k + 1);
-    setQForm(questionToForm(blockIdx, q));
-    setFormOpenCount((c) => c + 1);
-  }
-
-  function setQ(key: string, value: any) {
-    setQForm((f) => f ? { ...f, [key]: value } : f);
-  }
-
-  function addOption() {
-    if (!qForm) return;
-    const id = String.fromCharCode(97 + qForm.options.length);
-    setQ("options", [...qForm.options, { id, text: "" }]);
-  }
-
-  function removeOption(idx: number) {
-    if (!qForm) return;
-    setQ("options", qForm.options.filter((_, i) => i !== idx));
-  }
-
-  async function handleMediaUpload(file: File) {
-    const data = new FormData();
-    data.append("file", file);
-    const res = await api.post("/media", data, { headers: { "Content-Type": "multipart/form-data" } });
-    setQ("media_file_id", res.data.id);
-    setQ("media_mime_type", res.data.mime_type);
-  }
-
-  async function handleSaveQuestion() {
-    if (!qForm) return;
-    setQSaving(true);
-    setQError("");
-    try {
-      const hasOptions = ["multiple_choice", "multiple_select", "true_false"].includes(qForm.type);
-      const isMedia = ["audio_prompt", "video_prompt"].includes(qForm.type);
-
-      const payload: any = {
-        type: qForm.type,
-        prompt_json: qForm.prompt_json,
-        points: qForm.points,
-        tags: qForm.tags.split(",").map((t) => t.trim()).filter(Boolean),
-        explanation_json: qForm.explanation_json || undefined,
-      };
-      if (hasOptions) {
-        payload.options = qForm.options;
-        if (qForm.type === "multiple_select") {
-          payload.correct_answer = Array.isArray(qForm.correct_answer) ? qForm.correct_answer : [];
-        } else {
-          payload.correct_answer = (typeof qForm.correct_answer === "string" ? qForm.correct_answer : "") || null;
-        }
-      }
-      if (qForm.type === "short_text") {
-        const text = typeof qForm.correct_answer === "string" ? qForm.correct_answer.trim() : "";
-        payload.correct_answer = text ? { text } : null;
-      }
-      if (isMedia && qForm.media_file_id) {
-        payload.media_ref = { media_file_id: qForm.media_file_id, mime_type: qForm.media_mime_type };
-      }
-
-      const bi = qForm.blockIdx;
-
-      if (qForm.editingId) {
-        const res = await api.put(`/questions/${qForm.editingId}`, payload);
-        const updated: QuestionData = res.data;
-        setBlocks((prev) => prev.map((b, i) =>
-          i !== bi ? b : {
-            ...b,
-            questions: b.questions.map((q) =>
-              q.question_id === qForm.editingId ? { ...q, data: updated } : q
-            ),
-          }
-        ));
-      } else {
-        const res = await api.post("/questions", payload);
-        const created: QuestionData = res.data;
-        setBlocks((prev) => prev.map((b, i) =>
-          i !== bi ? b : {
-            ...b,
-            questions: [...b.questions, { question_id: created.id, order: b.questions.length, data: created }],
-          }
-        ));
-      }
-      setHasChanges(true);
-      setQForm(null);
-    } catch (e: any) {
-      setQError(e?.response?.data?.detail ?? "Save failed");
-    } finally {
-      setQSaving(false);
-    }
-  }
-
-  // ── Bulk import questions ──────────────────────────────────────────────────
-
-  async function handleImportQuestions(file: File) {
-    setImportingQuestions(true);
-    setImportQMsg("");
-    try {
-      const text = await file.text();
-      const json = JSON.parse(text);
-      const res = await api.post("/questions/bulk-import", json);
-      const { created, question_ids } = res.data;
-
-      const newQuestions: QuestionData[] = await Promise.all(
-        question_ids.map((id: string) => api.get(`/questions/${id}`).then((r) => r.data))
-      );
-
-      setBlocks((prev) => prev.map((b, i) => {
-        if (i !== 0) return b;
-        const existing = new Set(b.questions.map((q) => q.question_id));
-        const newBqs = newQuestions
-          .filter((q) => !existing.has(q.id))
-          .map((q, idx) => ({ question_id: q.id, order: b.questions.length + idx, data: q }));
-        return { ...b, questions: [...b.questions, ...newBqs] };
-      }));
-      setHasChanges(true);
-      setImportQMsg(`✓ Imported ${created} question${created !== 1 ? "s" : ""} into block 1`);
-    } catch (e: any) {
-      setImportQMsg(`✗ ${e?.response?.data?.detail ?? "Import failed"}`);
-    } finally {
-      setImportingQuestions(false);
-    }
-  }
-
-  // ── Save test ──────────────────────────────────────────────────────────────
-
-  async function handleSave() {
-    setSaving(true);
-    setError("");
-    try {
-      const drawCount = settings.draw_count ? parseInt(settings.draw_count as string) : null;
+  const saveNow = useCallback(async (): Promise<boolean> => {
+    if (saving.current) { again.current = true; return saving.current; }
+    const { settings: s, blocks: bl, id: currentId } = latest.current;
+    if (!s.title.trim()) { setSaveState("needs-title"); return false; }
+    const run = (async () => {
+      setSaveState("saving");
+      const num = (v: string | number) => (v === "" || v === null ? null : parseInt(String(v), 10));
+      const draw = num(s.draw_count);
       const payload = {
-        ...settings,
-        time_limit_minutes: settings.time_limit_minutes ? parseInt(settings.time_limit_minutes as string) : null,
-        max_attempts: settings.max_attempts ? parseInt(settings.max_attempts as string) : null,
-        passing_score_pct: settings.passing_score_pct ? parseInt(settings.passing_score_pct as string) : null,
-        draw_count: drawCount,
-        randomize_questions: drawCount ? false : settings.randomize_questions,
-        available_from: settings.available_from || null,
-        available_until: settings.available_until || null,
-        blocks: blocks.map((b, i) => ({
-          title: b.title || null,
-          context_json: b.context_json || null,
-          order: i,
+        ...s, title: s.title.trim(),
+        time_limit_minutes: num(s.time_limit_minutes),
+        max_attempts: s.allow_multiple_attempts ? num(s.max_attempts) : null,
+        passing_score_pct: num(s.passing_score_pct),
+        draw_count: draw,
+        randomize_questions: draw ? false : s.randomize_questions,
+        available_from: s.available_from || null,
+        available_until: s.available_until || null,
+        blocks: bl.map((b, i) => ({
+          title: b.title || null, context_json: b.context_json || null, order: i,
           questions: b.questions.map((q, j) => ({ question_id: q.question_id, order: j })),
         })),
       };
-      if (testId) {
-        await api.put(`/tests/${testId}`, payload);
-      } else {
-        await api.post("/tests", payload);
+      try {
+        if (currentId) {
+          const r = await api.put(`/tests/${currentId}`, payload);
+          setMeta({ published_at: r.data.published_at, link_token: r.data.link_token });
+        } else {
+          const r = await api.post("/tests", payload);
+          latest.current.id = r.data.id;
+          setId(r.data.id);
+          // Stay on this screen; just give it its real address.
+          window.history.replaceState(null, "", `/tests/${r.data.id}`);
+        }
+        setSaveState("saved"); setSaveError("");
+        return true;
+      } catch (e: any) {
+        const d = e?.response?.data?.detail;
+        setSaveError(typeof d === "string" ? d : "Check your connection.");
+        setSaveState("error");
+        return false;
       }
-      setHasChanges(false);
-      toast("Test saved successfully");
-      router.push("/tests");
-    } catch (e: any) {
-      setError(e?.response?.data?.detail ?? "Save failed");
-    } finally { setSaving(false); }
-  }
+    })();
+    saving.current = run;
+    const ok = await run;
+    saving.current = null;
+    if (again.current) { again.current = false; return saveNow(); }
+    return ok;
+  }, []);
 
-  function set(key: string, value: any) {
+  // Autosave shortly after each change
+  useEffect(() => {
+    if (!changeTick) return;
+    if (!latest.current.settings.title.trim()) { setSaveState("needs-title"); return; }
+    setSaveState("dirty");
+    const t = setTimeout(() => { saveNow(); }, 800);
+    return () => clearTimeout(t);
+  }, [changeTick, saveNow]);
+
+  const pending = saveState === "dirty" || saveState === "saving" || saveState === "error";
+
+  // Warn when closing the tab with a save pending
+  useEffect(() => {
+    if (!pending) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [pending]);
+
+  // In-app links (sidebar, ← Tests): finish saving first
+  useEffect(() => {
+    if (!pending) return;
+    async function onClick(e: MouseEvent) {
+      const a = (e.target as HTMLElement).closest("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.target === "_blank" || e.metaKey || e.ctrlKey) return;
+      const href = a.getAttribute("href") ?? "";
+      if (!href.startsWith("/")) return;
+      e.preventDefault(); e.stopPropagation();
+      const ok = await saveNow();
+      if (ok || window.confirm("Your latest changes could not be saved. Leave anyway and lose them?")) router.push(href);
+    }
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [pending, saveNow, router]);
+
+  // Ctrl+S save · N new question · ? shortcuts
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveNow().then((ok) => ok && toast("Saved"));
+        return;
+      }
+      if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey || qForm || preview || share) return;
+      if (e.key === "n" || e.key === "N") { e.preventDefault(); setTab("questions"); openNew(blocks.length - 1); }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }); // re-bound each render: reads current qForm/blocks
+
+  function setField<K extends keyof Settings>(key: K, value: Settings[K]) {
     setSettings((s) => ({ ...s, [key]: value }));
-    setHasChanges(true);
+    touch();
   }
 
-  const needsOptions = qForm ? ["multiple_choice", "multiple_select", "true_false"].includes(qForm.type) : false;
-  const isMediaForm = qForm ? ["audio_prompt", "video_prompt"].includes(qForm.type) : false;
+  function updateBlocks(fn: (prev: Block[]) => Block[]) {
+    setBlocks(fn);
+    touch();
+  }
 
-  // ── Render ─────────────────────────────────────────────────────────────────
+  // ── Questions ────────────────────────────────────────────────────────────
+
+  function scrollToForm() {
+    setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 60);
+  }
+
+  function openNew(blockIdx: number, type = "multiple_choice") {
+    setQError(""); setEditorKey((k) => k + 1);
+    setQForm(emptyForm(blockIdx, type));
+    scrollToForm();
+  }
+
+  function openEdit(blockIdx: number, q: QuestionData) {
+    setQError(""); setEditorKey((k) => k + 1);
+    setQForm(questionToForm(blockIdx, q));
+    scrollToForm();
+  }
+
+  async function saveQuestion(addAnother: boolean) {
+    if (!qForm) return;
+    const problem = validate(qForm);
+    if (problem) { setQError(problem); return; }
+    setQSaving(true); setQError("");
+    const f = qForm;
+    const payload: any = {
+      type: f.type, prompt_json: f.prompt_json, points: f.points,
+      tags: f.tags.split(",").map((t) => t.trim()).filter(Boolean),
+      explanation_json: f.explanation_json || undefined,
+    };
+    if (CHOICE_TYPES.includes(f.type)) {
+      const opts = f.options.filter((o) => o.text.trim());
+      payload.options = opts;
+      const right = f.correct.filter((c) => opts.some((o) => o.id === c));
+      payload.correct_answer = f.type === "multiple_select" ? right : right[0] ?? null;
+    } else if (f.type === "true_false") {
+      payload.options = [{ id: "true", text: "True" }, { id: "false", text: "False" }];
+      payload.correct_answer = f.correct[0] ?? null;
+    } else if (f.type === "short_text") {
+      const text = (f.correct[0] ?? "").trim();
+      payload.correct_answer = text ? { text } : null;
+    } else if (["audio_prompt", "video_prompt"].includes(f.type) && f.media_file_id) {
+      payload.media_ref = { media_file_id: f.media_file_id, mime_type: f.media_mime_type };
+    }
+    try {
+      if (f.editingId) {
+        const res = await api.put(`/questions/${f.editingId}`, payload);
+        updateBlocks((prev) => prev.map((b, i) => i !== f.blockIdx ? b : {
+          ...b, questions: b.questions.map((q) => q.question_id === f.editingId ? { ...q, data: res.data } : q),
+        }));
+      } else {
+        const res = await api.post("/questions", payload);
+        updateBlocks((prev) => prev.map((b, i) => i !== f.blockIdx ? b : {
+          ...b, questions: [...b.questions, { question_id: res.data.id, data: res.data }],
+        }));
+      }
+      if (addAnother) { setEditorKey((k) => k + 1); setQForm({ ...emptyForm(f.blockIdx, f.type), points: f.points }); scrollToForm(); }
+      else setQForm(null);
+    } catch (e: any) {
+      const d = e?.response?.data?.detail;
+      setQError(typeof d === "string" ? d : "Could not save the question. Check your connection and try again.");
+    } finally { setQSaving(false); }
+  }
+
+  function removeQuestion(blockIdx: number, qId: string) {
+    const block = blocks[blockIdx];
+    const at = block.questions.findIndex((q) => q.question_id === qId);
+    const removed = block.questions[at];
+    if (qForm?.editingId === qId) setQForm(null);
+    updateBlocks((prev) => prev.map((b, i) => i !== blockIdx ? b : { ...b, questions: b.questions.filter((q) => q.question_id !== qId) }));
+    toast("Question removed", "success", {
+      action: {
+        label: "Undo",
+        run: () => updateBlocks((prev) => prev.map((b) => b.key !== block.key ? b : {
+          ...b, questions: [...b.questions.slice(0, at), removed, ...b.questions.slice(at)],
+        })),
+      },
+    });
+  }
+
+  async function duplicateQuestion(blockIdx: number, q: QuestionData) {
+    try {
+      const payload: any = { type: q.type, prompt_json: q.prompt_json, points: q.points, tags: q.tags, explanation_json: q.explanation_json || undefined };
+      if (Array.isArray(q.options_json)) { payload.options = q.options_json.map((o: any) => ({ id: String(o.id), text: optionText(o) })); payload.correct_answer = q.correct_answer ?? null; }
+      if (q.type === "short_text") payload.correct_answer = q.correct_answer?.text ? { text: q.correct_answer.text } : null;
+      if (["audio_prompt", "video_prompt"].includes(q.type) && !Array.isArray(q.options_json)) payload.media_ref = q.options_json;
+      const res = await api.post("/questions", payload);
+      updateBlocks((prev) => prev.map((b, i) => {
+        if (i !== blockIdx) return b;
+        const at = b.questions.findIndex((x) => x.question_id === q.id) + 1;
+        const qs = [...b.questions]; qs.splice(at, 0, { question_id: res.data.id, data: res.data });
+        return { ...b, questions: qs };
+      }));
+      toast("Question duplicated");
+    } catch { toast("Could not duplicate the question", "error"); }
+  }
+
+  function removeBlock(i: number) {
+    const removed = blocks[i];
+    if (qForm?.blockIdx === i) setQForm(null);
+    updateBlocks((prev) => prev.filter((_, j) => j !== i));
+    toast(`Section removed${removed.questions.length ? ` with ${plural(removed.questions.length, "question")}` : ""}`, "success", {
+      action: { label: "Undo", run: () => updateBlocks((prev) => [...prev.slice(0, i), removed, ...prev.slice(i)]) },
+    });
+  }
+
+  function onBlockDragEnd(e: DragEndEvent) {
+    const { active, over } = e;
+    if (!over || active.id === over.id) return;
+    setQForm(null);
+    updateBlocks((prev) => {
+      const from = prev.findIndex((b) => b.key === active.id);
+      const to = prev.findIndex((b) => b.key === over.id);
+      return from < 0 || to < 0 ? prev : arrayMove(prev, from, to);
+    });
+  }
+
+  function onQuestionDragEnd(blockIdx: number, e: DragEndEvent) {
+    const { active, over } = e;
+    if (!over || active.id === over.id) return;
+    updateBlocks((prev) => prev.map((b, i) => {
+      if (i !== blockIdx) return b;
+      const from = b.questions.findIndex((q) => q.question_id === active.id);
+      const to = b.questions.findIndex((q) => q.question_id === over.id);
+      return from < 0 || to < 0 ? b : { ...b, questions: arrayMove(b.questions, from, to) };
+    }));
+  }
+
+  async function importQuestions(file: File) {
+    setImporting(true);
+    try {
+      let json;
+      try { json = JSON.parse(await file.text()); } catch { throw new Error(`${file.name} isn't a valid JSON file.`); }
+      const res = await api.post("/questions/bulk-import", json);
+      const created: QuestionData[] = await Promise.all(res.data.question_ids.map((qid: string) => api.get(`/questions/${qid}`).then((r) => r.data)));
+      const target = blocks.length - 1;
+      updateBlocks((prev) => prev.map((b, i) => i !== target ? b : {
+        ...b, questions: [...b.questions, ...created.filter((q) => !b.questions.some((x) => x.question_id === q.id)).map((q) => ({ question_id: q.id, data: q }))],
+      }));
+      toast(`Added ${plural(res.data.created, "question")}`);
+    } catch (e: any) {
+      const d = e?.response?.data?.detail;
+      toast(typeof d === "string" ? d : e?.message ?? "Import failed", "error");
+    } finally { setImporting(false); }
+  }
+
+  // ── Publish / preview ────────────────────────────────────────────────────
+
+  async function publish() {
+    setPublishing(true);
+    try {
+      if (!(await saveNow())) return;
+      const r = await api.post(`/tests/${latest.current.id}/publish`);
+      setMeta({ published_at: r.data.published_at, link_token: r.data.link_token });
+      toast("Published — students can take it now", "success", { action: { label: "Share", run: () => setShare(true) } });
+    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not publish", "error"); }
+    finally { setPublishing(false); }
+  }
+
+  async function openPreview() {
+    if (await saveNow()) setPreview(true);
+  }
+
+  // ── Render ───────────────────────────────────────────────────────────────
+
+  if (loadError) return (
+    <div className="card max-w-lg text-center py-10">
+      <p className="text-gray-700 font-medium mb-4">{loadError}</p>
+      <Link href="/tests" className="btn-primary">Back to tests</Link>
+    </div>
+  );
+  if (!loaded) return (
+    <div className="max-w-3xl space-y-3 animate-pulse">
+      <div className="h-10 bg-gray-200 rounded-lg w-1/2" />
+      <div className="h-24 bg-white rounded-xl border border-gray-200" />
+      <div className="h-24 bg-white rounded-xl border border-gray-200" />
+    </div>
+  );
+
+  const total = blocks.reduce((n, b) => n + b.questions.length, 0);
+  const answerable = blocks.reduce((n, b) => n + b.questions.filter((q) => typeInfo(q.data.type).answerable).length, 0);
+  const totalPoints = blocks.reduce((n, b) => n + b.questions.reduce((m, q) => m + (typeInfo(q.data.type).answerable ? q.data.points : 0), 0), 0);
+  const simple = blocks.length === 1 && !blocks[0].title && !blocks[0].context_json;
+  const published = !!meta.published_at;
+  const drawCount = settings.draw_count === "" ? 0 : Number(settings.draw_count);
+  let number = 0;
+
+  const statusText = {
+    idle: published ? "" : "",
+    dirty: "Unsaved changes",
+    saving: "Saving…",
+    saved: "✓ All changes saved",
+    error: `Couldn't save — ${saveError}`,
+    "needs-title": "Give the test a title to save it",
+  }[saveState];
 
   return (
-    <div className="max-w-2xl space-y-6 pb-24">
-      {error && <p className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</p>}
+    <div className="pb-24">
+      {/* Top bar */}
+      <div className="sticky top-0 z-30 -mx-8 -mt-8 px-8 pt-5 pb-0 bg-gray-50/95 backdrop-blur border-b border-gray-200 mb-6">
+       <div className="max-w-3xl">
+        <div className="flex items-center gap-3">
+          <Link href="/tests" className="text-sm text-gray-400 hover:text-gray-700 shrink-0">← Tests</Link>
+          <input
+            ref={titleRef}
+            value={settings.title}
+            onChange={(e) => setField("title", e.target.value)}
+            placeholder="Untitled test"
+            aria-label="Test title"
+            className="flex-1 min-w-0 bg-transparent text-xl font-bold text-gray-900 placeholder:text-gray-300 focus:outline-none focus:bg-white rounded-lg px-2 py-1 -mx-2 border border-transparent focus:border-gray-200"
+          />
+          {published
+            ? <button onClick={() => setShare(true)} className="text-[11px] bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-semibold shrink-0">Published · {meta.link_token}</button>
+            : <span className="text-[11px] bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-semibold shrink-0">Draft</span>}
+        </div>
+        <div className="flex items-center justify-between mt-2">
+          <div className="flex gap-1">
+            {(["questions", "settings"] as const).map((t) => (
+              <button key={t} onClick={() => setTab(t)}
+                className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition ${tab === t ? "border-amber-500 text-gray-900" : "border-transparent text-gray-500 hover:text-gray-800"}`}>
+                {t === "questions" ? <>Questions <span className="text-gray-400 font-normal">{total}</span></> : "Settings"}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 pb-2">
+            <span className={`text-xs mr-1 ${saveState === "error" ? "text-red-600" : saveState === "needs-title" || saveState === "dirty" ? "text-amber-700" : "text-gray-400"}`}>
+              {statusText}
+              {saveState === "error" && <button onClick={() => saveNow()} className="ml-1.5 underline font-semibold">Retry</button>}
+            </span>
+            <button onClick={openPreview} disabled={!total} className="btn-outline" title="See it as a student">Preview</button>
+            {published
+              ? <button onClick={() => setShare(true)} className="btn-primary">Share</button>
+              : <button onClick={publish} disabled={!total || publishing} className="btn-primary" title={total ? "Make it available to students" : "Add a question first"}>
+                  {publishing ? "Publishing…" : "Publish"}
+                </button>}
+          </div>
+        </div>
+       </div>
+      </div>
+      <div className="max-w-3xl">
 
-      {/* Settings */}
-      <div className="card space-y-4">
-        <h2 className="font-semibold text-gray-800">Settings</h2>
-        <div>
-          <label className="label">Title</label>
-          <input value={settings.title} onChange={(e) => set("title", e.target.value)} className="input w-full" />
-        </div>
-        <div>
-          <label className="label">Description</label>
-          <textarea value={settings.description} onChange={(e) => set("description", e.target.value)} rows={2} className="input w-full" />
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="label">Mode</label>
-            <select value={settings.mode} onChange={(e) => set("mode", e.target.value)} className="input w-full">
-              <option value="async">Async (self-paced)</option>
-              <option value="sync">Sync (scheduled)</option>
-            </select>
-          </div>
-          <div>
-            <label className="label">Access</label>
-            <select value={settings.access} onChange={(e) => set("access", e.target.value)} className="input w-full">
-              <option value="open">Open link</option>
-              <option value="registered">Registered users</option>
-              <option value="code">Access codes</option>
-            </select>
-          </div>
-        </div>
-
-        <div>
-          <label className="label">Test mode</label>
-          <div className="flex gap-4 mt-1">
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="radio" name="testMode" checked={!isRandomMode} onChange={() => set("draw_count", "")} />
-              <span className="text-gray-700">Fixed sequence</span>
-              <span className="text-xs text-gray-400">(same questions, same order)</span>
-            </label>
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input type="radio" name="testMode" checked={isRandomMode} onChange={() => set("draw_count", "10")} />
-              <span className="text-gray-700">Random draw</span>
-              <span className="text-xs text-gray-400">(each taker gets different questions)</span>
-            </label>
-          </div>
-          {isRandomMode && (
-            <div className="mt-2 flex items-center gap-3">
-              <input type="number" min={1} max={totalQuestions || undefined}
-                value={settings.draw_count}
-                onChange={(e) => set("draw_count", e.target.value)}
-                className="input w-24 text-center" />
-              <span className="text-sm text-gray-500">
-                of <strong>{totalQuestions}</strong> questions per attempt
-                {settings.draw_count && totalQuestions > 0 && parseInt(settings.draw_count as string) > totalQuestions && (
-                  <span className="ml-2 text-amber-600">⚠ exceeds pool size</span>
-                )}
+      {/* Questions tab */}
+      {tab === "questions" && (
+        <div className="space-y-4">
+          {total > 0 && (
+            <div className="flex items-center justify-between text-xs text-gray-500">
+              <span>
+                {plural(answerable, "question")} · {plural(totalPoints, "point")}
+                {drawCount > 0 && <span className="text-amber-700"> · each student gets {plural(drawCount, "random section")}</span>}
+              </span>
+              <span className="flex items-center gap-3">
+                <button onClick={() => importRef.current?.click()} disabled={importing} className="hover:text-amber-700">{importing ? "Importing…" : "↑ Import questions (.json)"}</button>
               </span>
             </div>
           )}
-        </div>
+          <input ref={importRef} type="file" accept=".json,application/json" className="hidden"
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) importQuestions(f); e.target.value = ""; }} />
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="label">Time limit (minutes, blank = untimed)</label>
-            <input type="number" min={1} value={settings.time_limit_minutes} onChange={(e) => set("time_limit_minutes", e.target.value)} className="input w-full" />
-          </div>
-          <div>
-            <label className="label">Passing score %</label>
-            <input type="number" min={0} max={100} value={settings.passing_score_pct} onChange={(e) => set("passing_score_pct", e.target.value)} className="input w-full" />
-          </div>
-        </div>
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="label">Show score</label>
-            <select value={settings.show_score} onChange={(e) => set("show_score", e.target.value)} className="input w-full">
-              <option value="at_end">At end</option>
-              <option value="never">Never</option>
-            </select>
-          </div>
-          <div>
-            <label className="label">Show correct answers</label>
-            <select value={settings.show_correct_answers} onChange={(e) => set("show_correct_answers", e.target.value)} className="input w-full">
-              <option value="never">Never</option>
-              <option value="at_end">At end</option>
-              <option value="per_question">Per question</option>
-              <option value="after_review">After review</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label className="label">Multiple-select scoring</label>
-          <select value={settings.multiple_select_scoring} onChange={(e) => set("multiple_select_scoring", e.target.value)} className="input w-full">
-            <option value="all_or_nothing">All or nothing (full points only when all correct)</option>
-            <option value="partial">Partial credit (proportional to correct selections)</option>
-          </select>
-        </div>
+          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onBlockDragEnd}>
+            <SortableContext items={blocks.map((b) => b.key)} strategy={verticalListSortingStrategy}>
+              <div className="space-y-4">
+                {blocks.map((block, bi) => (
+                  <SortableItem key={block.key} id={block.key}>
+                    {(handle) => (
+                      <div className={simple ? "space-y-2" : "card space-y-3 border-l-4"} style={simple ? undefined : { borderLeftColor: BLOCK_COLORS[bi % BLOCK_COLORS.length] }}>
+                        {!simple && (
+                          <>
+                            <div className="flex items-center gap-2">
+                              <button {...handle} className="cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 text-lg leading-none px-0.5 select-none" title="Drag to move this section" aria-label="Move section">⠿</button>
+                              <input
+                                value={block.title}
+                                onChange={(e) => updateBlocks((prev) => prev.map((b, i) => i === bi ? { ...b, title: e.target.value } : b))}
+                                placeholder={`Section ${bi + 1} — title (optional)`}
+                                className="flex-1 bg-transparent font-semibold text-gray-800 placeholder:text-gray-400 placeholder:font-normal focus:outline-none focus:bg-gray-50 rounded px-2 py-1"
+                              />
+                              <span className="text-xs text-gray-400 shrink-0">{plural(block.questions.length, "question")}</span>
+                              {blocks.length > 1 && (
+                                <button onClick={() => removeBlock(bi)} className="text-xs text-gray-400 hover:text-red-600 shrink-0 px-1" title="Remove section">Remove</button>
+                              )}
+                            </div>
+                            <SharedContextEditor
+                              value={block.context_json}
+                              onChange={(json) => updateBlocks((prev) => prev.map((b, i) => i === bi ? { ...b, context_json: json } : b))}
+                              editorKey={block.key}
+                              blockTitle={block.title}
+                            />
+                          </>
+                        )}
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="label">Available from (optional)</label>
-            <input type="datetime-local" value={settings.available_from} onChange={(e) => set("available_from", e.target.value)} className="input w-full" />
-          </div>
-          <div>
-            <label className="label">Available until (optional)</label>
-            <input type="datetime-local" value={settings.available_until} onChange={(e) => set("available_until", e.target.value)} className="input w-full" />
-          </div>
-        </div>
-
-        {!isRandomMode && (
-          <div className="flex gap-6">
-            <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-              <input type="checkbox" checked={settings.randomize_questions} onChange={(e) => set("randomize_questions", e.target.checked)} />
-              Randomize question order
-            </label>
-            <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-              <input type="checkbox" checked={settings.randomize_options} onChange={(e) => set("randomize_options", e.target.checked)} />
-              Randomize option order
-            </label>
-          </div>
-        )}
-
-        <div className="border-t border-gray-100 pt-4">
-          <label className="flex items-center gap-3 cursor-pointer">
-            <input type="checkbox" checked={settings.practice_enabled as boolean} onChange={(e) => set("practice_enabled", e.target.checked)} className="w-4 h-4 accent-amber-500" />
-            <div>
-              <p className="text-sm font-medium text-gray-800">Enable practice mode</p>
-              <p className="text-xs text-gray-500">Allows the QuizBuilder mobile app to download this test as a practice bundle via QR code.</p>
-            </div>
-          </label>
-        </div>
-      </div>
-
-      {/* Blocks / Questions */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-semibold text-gray-800">
-            Questions
-            {isRandomMode && totalQuestions > 0 && (
-              <span className="ml-2 text-sm font-normal text-amber-600">
-                ({totalQuestions} in pool · drawing {settings.draw_count || "?"} per attempt)
-              </span>
-            )}
-          </h2>
-          <div className="flex items-center gap-3">
-            <button onClick={() => importQRef.current?.click()} disabled={importingQuestions}
-              className="text-sm text-indigo-600 hover:underline disabled:opacity-50">
-              {importingQuestions ? "Importing…" : "↑ Import questions"}
-            </button>
-            <input ref={importQRef} type="file" accept=".json,application/json" className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImportQuestions(f); e.target.value = ""; }} />
-          </div>
-        </div>
-
-        {importQMsg && (
-          <p className={`text-xs px-3 py-2 rounded ${importQMsg.startsWith("✓") ? "bg-green-50 text-green-700" : "bg-red-50 text-red-600"}`}>
-            {importQMsg}
-          </p>
-        )}
-
-        {/* Blocks — sortable */}
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleBlockDragEnd}>
-          <SortableContext items={blocks.map((_, i) => `blk-${i}`)} strategy={verticalListSortingStrategy}>
-            <div className="space-y-4">
-              {blocks.map((block, bi) => {
-                const color = BLOCK_COLORS[bi % BLOCK_COLORS.length];
-                const qCount = block.questions.length;
-                return (
-                  <SortableItem key={`blk-${bi}`} id={`blk-${bi}`}>
-                    {(dragHandle) => (
-                      <div className="card space-y-3 border-l-4" style={{ borderLeftColor: color }}>
-
-                        {/* Block header */}
-                        <div className="flex items-center gap-2">
-                          <button
-                            {...dragHandle}
-                            className="cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 text-lg leading-none px-0.5 shrink-0 select-none"
-                            title="Drag to reorder block"
-                          >
-                            ⠿
-                          </button>
-                          <input
-                            value={block.title}
-                            onChange={(e) => {
-                              setBlocks(blocks.map((b, i) => i === bi ? { ...b, title: e.target.value } : b));
-                              setHasChanges(true);
-                            }}
-                            placeholder={`Block ${bi + 1} title (optional)`}
-                            className="input flex-1"
-                          />
-                          <span className="text-xs text-gray-400 shrink-0 whitespace-nowrap">
-                            {qCount} Q{qCount !== 1 ? "s" : ""}
-                          </span>
-                          {blocks.length > 1 && (
-                            <button onClick={() => removeBlock(bi)} className="text-xs text-red-400 hover:underline shrink-0">
-                              Remove
-                            </button>
-                          )}
-                        </div>
-
-                        {/* Block context */}
-                        <BlockContextEditor
-                          value={block.context_json}
-                          onChange={(json) => {
-                            setBlocks(blocks.map((b, i) => i === bi ? { ...b, context_json: json } : b));
-                            setHasChanges(true);
-                          }}
-                          editorKey={bi}
-                          blockTitle={block.title}
-                        />
-
-                        {/* Questions — inner sortable */}
                         {block.questions.length > 0 && (
-                          <DndContext
-                            sensors={sensors}
-                            collisionDetection={closestCenter}
-                            onDragEnd={(e) => handleQuestionDragEnd(bi, e)}
-                          >
-                            <SortableContext
-                              items={block.questions.map((q) => q.question_id)}
-                              strategy={verticalListSortingStrategy}
-                            >
-                              <ul className="space-y-1">
+                          <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(e) => onQuestionDragEnd(bi, e)}>
+                            <SortableContext items={block.questions.map((q) => q.question_id)} strategy={verticalListSortingStrategy}>
+                              <div className="space-y-1.5">
                                 {block.questions.map((bq) => {
-                                  const isEditing = qForm?.editingId === bq.question_id && qForm?.blockIdx === bi;
+                                  const info = typeInfo(bq.data.type);
+                                  if (info.answerable) number++;
+                                  const n = number;
+                                  if (qForm?.editingId === bq.question_id) return (
+                                    <div key={bq.question_id} ref={formRef}>
+                                      <QuestionEditor form={qForm} setForm={setQForm} saving={qSaving} error={qError}
+                                        onCancel={() => setQForm(null)} onSave={saveQuestion} editorKey={editorKey} />
+                                    </div>
+                                  );
                                   return (
                                     <SortableItem key={bq.question_id} id={bq.question_id}>
-                                      {(qDragHandle) => (
-                                        <li className={`flex items-center gap-1 text-sm rounded px-2 py-1.5 group transition-colors ${
-                                          isEditing ? "bg-amber-50 ring-1 ring-amber-200" : "bg-gray-50 hover:bg-gray-100"
-                                        }`}>
-                                          <button
-                                            {...qDragHandle}
-                                            className="cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-400 px-0.5 shrink-0 select-none"
-                                            title="Drag to reorder"
-                                          >
-                                            ⠿
+                                      {(qHandle) => (
+                                        <div className="group flex items-center gap-2 bg-white border border-gray-200 rounded-lg pl-1 pr-2 py-2 hover:border-gray-300 hover:shadow-sm transition">
+                                          <button {...qHandle} className="cursor-grab active:cursor-grabbing text-gray-300 hover:text-gray-500 px-1 select-none" title="Drag to reorder" aria-label="Move question">⠿</button>
+                                          <span className="w-6 text-right text-xs font-semibold text-gray-400 shrink-0">{info.answerable ? n : ""}</span>
+                                          <button onClick={() => openEdit(bi, bq.data)} className="flex-1 min-w-0 text-left flex items-center gap-3">
+                                            <span className="text-sm text-gray-800 truncate">{tiptapToText(bq.data.prompt_json).slice(0, 140) || <em className="text-gray-400">{info.label}</em>}</span>
                                           </button>
-                                          <button
-                                            onClick={() => openEditQuestion(bi, bq.data)}
-                                            className="flex-1 text-left truncate hover:text-amber-700"
-                                          >
-                                            <span className="text-xs text-amber-600 mr-2">{bq.data?.type}</span>
-                                            <span className="text-gray-700">
-                                              {bq.data ? tiptapToText(bq.data.prompt_json).slice(0, 80) || "(no prompt)" : bq.question_id}
-                                            </span>
-                                          </button>
-                                          <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-                                            <button
-                                              onClick={() => duplicateQuestion(bi, bq.data)}
-                                              className="text-gray-400 hover:text-indigo-500 px-0.5 text-sm"
-                                              title="Duplicate question"
-                                            >
-                                              ⧉
-                                            </button>
-                                            <button
-                                              onClick={() => removeQuestionFromBlock(bi, bq.question_id)}
-                                              className="text-red-400 hover:text-red-600 px-0.5"
-                                              title="Remove question"
-                                            >
-                                              ✕
-                                            </button>
-                                          </div>
-                                        </li>
+                                          <span className="text-[11px] text-gray-400 shrink-0 hidden md:inline">{info.icon} {info.label}</span>
+                                          <span className={`text-[11px] shrink-0 w-24 truncate text-right ${answerSummary(bq.data) === "No answer set" ? "text-red-600 font-semibold" : "text-green-700"}`}>{answerSummary(bq.data)}</span>
+                                          {info.answerable && <span className="text-[11px] text-gray-400 shrink-0 w-10 text-right">{bq.data.points} pt{bq.data.points !== 1 && "s"}</span>}
+                                          <span className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition">
+                                            <button onClick={() => duplicateQuestion(bi, bq.data)} className="text-gray-400 hover:text-gray-700 px-1.5 py-0.5 rounded hover:bg-gray-100 text-sm" title="Duplicate">⧉</button>
+                                            <button onClick={() => removeQuestion(bi, bq.question_id)} className="text-gray-400 hover:text-red-600 px-1.5 py-0.5 rounded hover:bg-red-50 text-sm" title="Remove">✕</button>
+                                          </span>
+                                        </div>
                                       )}
                                     </SortableItem>
                                   );
                                 })}
-                              </ul>
+                              </div>
                             </SortableContext>
                           </DndContext>
                         )}
 
-                        {/* Inline question form OR "New question" button */}
-                        {qForm?.blockIdx === bi ? (
-                          <div ref={inlineFormRef} className="border-t border-gray-100 pt-4 space-y-4">
-                            {qError && <p className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{qError}</p>}
-                            <p className="text-sm font-semibold text-gray-700">
-                              {qForm.editingId ? "Edit question" : "New question"}
+                        {qForm && !qForm.editingId && qForm.blockIdx === bi ? (
+                          <div ref={formRef}>
+                            <QuestionEditor form={qForm} setForm={setQForm} saving={qSaving} error={qError}
+                              onCancel={() => setQForm(null)} onSave={saveQuestion} editorKey={editorKey} />
+                          </div>
+                        ) : total === 0 && bi === 0 ? (
+                          <div className="text-center py-10 border-2 border-dashed border-gray-200 rounded-2xl bg-white">
+                            <p className="text-gray-800 font-semibold mb-1">Add your first question</p>
+                            <p className="text-sm text-gray-500 mb-4">Pick a kind — you can change it later.</p>
+                            <div className="flex flex-wrap justify-center gap-2 px-6">
+                              {QUESTION_TYPES.filter((t) => t.pickable).map((t) => (
+                                <button key={t.value} onClick={() => openNew(bi, t.value)}
+                                  className="px-3 py-2 rounded-lg border border-gray-200 bg-white hover:border-amber-400 hover:bg-amber-50 text-left transition">
+                                  <span className="block text-sm font-semibold text-gray-800"><span className="opacity-60 mr-1">{t.icon}</span>{t.label}</span>
+                                  <span className="block text-[11px] text-gray-500">{t.hint}</span>
+                                </button>
+                              ))}
+                            </div>
+                            <p className="text-xs text-gray-400 mt-4">
+                              Have them in a file? <button onClick={() => importRef.current?.click()} className="text-amber-700 hover:underline">Import questions (.json)</button>
                             </p>
-
-                            <div>
-                              <label className="label">Type</label>
-                              <select value={qForm.type}
-                                onChange={(e) => {
-                                  const newType = e.target.value;
-                                  setQForm((f) => f ? { ...f, type: newType, correct_answer: newType === "multiple_select" ? [] : "" } : f);
-                                }}
-                                className="input w-full">
-                                {QUESTION_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                              </select>
-                            </div>
-
-                            {qForm.type !== "divider" && (
-                              <div>
-                                <label className="label">Prompt</label>
-                                <RichTextEditor
-                                  key={editorKey}
-                                  value={qForm.prompt_json}
-                                  onChange={(json) => setQ("prompt_json", json)}
-                                  placeholder="Question prompt…"
-                                />
-                              </div>
-                            )}
-
-                            {qForm.type === "short_text" && (
-                              <div>
-                                <label className="label">Correct answer (exact match, case-insensitive)</label>
-                                <input
-                                  value={qForm.correct_answer}
-                                  onChange={(e) => setQ("correct_answer", e.target.value)}
-                                  className="input w-full"
-                                  placeholder='e.g. "necessary"'
-                                />
-                              </div>
-                            )}
-
-                            {isMediaForm && (
-                              <div>
-                                <label className="label">Media file</label>
-                                {qForm.media_file_id && (
-                                  <p className="text-xs text-green-600 mb-1">✓ File uploaded ({qForm.media_mime_type})</p>
-                                )}
-                                <input type="file" accept={qForm.type === "audio_prompt" ? "audio/*" : "video/*"}
-                                  className="text-sm"
-                                  onChange={async (e) => {
-                                    const file = e.target.files?.[0];
-                                    if (file) {
-                                      try { await handleMediaUpload(file); }
-                                      catch { setQError("Media upload failed"); }
-                                    }
-                                  }} />
-                              </div>
-                            )}
-
-                            {needsOptions && (
-                              <div>
-                                <label className="label">Options</label>
-                                {qForm.options.map((opt, i) => (
-                                  <div key={i} className="flex gap-2 mb-1">
-                                    <input value={opt.id}
-                                      onChange={(e) => {
-                                        const opts = [...qForm.options]; opts[i] = { ...opts[i], id: e.target.value };
-                                        setQ("options", opts);
-                                      }}
-                                      className="input w-16" placeholder="id" />
-                                    <input value={opt.text}
-                                      onChange={(e) => {
-                                        const opts = [...qForm.options]; opts[i] = { ...opts[i], text: e.target.value };
-                                        setQ("options", opts);
-                                      }}
-                                      className="input flex-1" placeholder="Option text" />
-                                    <button onClick={() => removeOption(i)} className="text-red-400 text-xs px-1">✕</button>
-                                  </div>
-                                ))}
-                                <button onClick={addOption} className="text-xs text-amber-600 hover:underline mt-1">+ Add option</button>
-                              </div>
-                            )}
-
-                            {needsOptions && qForm.type === "multiple_select" && (
-                              <div>
-                                <label className="label">Correct answers (tick all that apply)</label>
-                                <div className="space-y-1">
-                                  {qForm.options.map((opt) => {
-                                    const arr = Array.isArray(qForm.correct_answer) ? qForm.correct_answer : [];
-                                    return (
-                                      <label key={opt.id} className="flex items-center gap-2 text-sm">
-                                        <input type="checkbox" checked={arr.includes(opt.id)}
-                                          onChange={(e) => {
-                                            const next = e.target.checked
-                                              ? [...arr, opt.id]
-                                              : arr.filter((x) => x !== opt.id);
-                                            setQ("correct_answer", next);
-                                          }} />
-                                        <span className="font-mono text-xs text-gray-500 w-6">{opt.id}</span>
-                                        <span className="text-gray-700">{opt.text || <em className="text-gray-300">empty</em>}</span>
-                                      </label>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-
-                            {needsOptions && qForm.type !== "multiple_select" && (
-                              <div>
-                                <label className="label">Correct answer</label>
-                                <select
-                                  value={typeof qForm.correct_answer === "string" ? qForm.correct_answer : ""}
-                                  onChange={(e) => setQ("correct_answer", e.target.value)}
-                                  className="input w-full">
-                                  <option value="">— select the correct option —</option>
-                                  {qForm.options.map((opt) => (
-                                    <option key={opt.id} value={opt.id}>{opt.id}{opt.text ? ` — ${opt.text}` : ""}</option>
-                                  ))}
-                                </select>
-                              </div>
-                            )}
-
-                            <div className="flex gap-3">
-                              <div className="flex-1">
-                                <label className="label">Points</label>
-                                <input type="number" min={1} value={qForm.points}
-                                  onChange={(e) => setQ("points", parseInt(e.target.value) || 1)}
-                                  className="input w-full" />
-                              </div>
-                              <div className="flex-1">
-                                <label className="label">Tags (comma separated)</label>
-                                <input value={qForm.tags} onChange={(e) => setQ("tags", e.target.value)}
-                                  className="input w-full" placeholder="grammar, reading" />
-                              </div>
-                            </div>
-
-                            <div>
-                              <label className="label">Explanation (shown in practice mode)</label>
-                              <RichTextEditor
-                                key={editorKey + 1000}
-                                value={qForm.explanation_json}
-                                onChange={(json) => setQ("explanation_json", json)}
-                                placeholder="Explanation for correct answer…"
-                              />
-                            </div>
-
-                            <div className="flex justify-end gap-2 pt-1">
-                              <button onClick={() => setQForm(null)} className="btn-ghost text-sm">Cancel</button>
-                              <button onClick={handleSaveQuestion} disabled={qSaving} className="btn-primary text-sm disabled:opacity-50">
-                                {qSaving ? "Saving…" : "Save question"}
-                              </button>
-                            </div>
                           </div>
                         ) : (
-                          <button onClick={() => openNewQuestion(bi)} className="text-sm text-amber-600 hover:underline">
-                            + New question
+                          <button onClick={() => openNew(bi)} className="w-full text-left text-sm font-semibold text-amber-700 hover:text-amber-800 hover:bg-amber-50 rounded-lg px-3 py-2 border border-dashed border-gray-300 hover:border-amber-400 transition">
+                            ＋ Add question{!simple && " to this section"} <span className="text-xs font-normal text-gray-400 ml-1">N</span>
                           </button>
                         )}
                       </div>
                     )}
                   </SortableItem>
-                );
-              })}
+                ))}
+              </div>
+            </SortableContext>
+          </DndContext>
+
+          {total > 0 && (
+            <div className="flex items-center gap-3 text-xs text-gray-500">
+              <button onClick={() => updateBlocks((prev) => [...prev, emptyBlock()])} className="font-semibold text-gray-600 hover:text-amber-700 whitespace-nowrap">＋ Add section</button>
+              {simple && <span className="text-gray-400">Sections group questions — for example a reading text with its questions. They also let each student get a random selection.</span>}
             </div>
-          </SortableContext>
-        </DndContext>
-
-        <button onClick={addBlock} className="text-sm text-amber-600 hover:underline">+ Add block</button>
-      </div>
-
-      {/* Sticky save bar */}
-      <div className="fixed bottom-0 left-56 right-0 bg-white/95 backdrop-blur-sm border-t border-gray-200 px-8 py-4 flex items-center justify-between z-40">
-        {hasChanges ? (
-          <span className="text-xs text-amber-600 font-medium flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />
-            Unsaved changes
-          </span>
-        ) : (
-          <span />
-        )}
-        <div className="flex items-center gap-3">
-          <button onClick={() => router.push("/tests")} className="btn-ghost">Cancel</button>
-          <button onClick={handleSave} disabled={saving} className="btn-primary">
-            {saving ? "Saving…" : "Save Test"}
-          </button>
+          )}
         </div>
+      )}
+
+      {/* Settings tab */}
+      {tab === "settings" && (
+        <div className="space-y-4">
+          <SettingsCard title="About">
+            <div>
+              <label className="label">Description <span className="font-normal text-gray-400">students see this before they start</span></label>
+              <textarea value={settings.description} onChange={(e) => setField("description", e.target.value)} rows={3} className="input w-full" placeholder="What the test covers, what to bring, any rules…" />
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Who can take it">
+            <Choice value={settings.access} onChange={(v) => setField("access", v)} options={[
+              { value: "open", label: "Anyone with the link", hint: "Students enter their name or email" },
+              { value: "code", label: "With an access code", hint: "You hand out one code per student" },
+              { value: "registered", label: "Signed-in users only", hint: "Accounts you create under Users" },
+            ]} />
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="label">Opens <span className="font-normal text-gray-400">optional</span></label>
+                <input type="datetime-local" value={settings.available_from} onChange={(e) => setField("available_from", e.target.value)} className="input w-full" />
+              </div>
+              <div>
+                <label className="label">Closes <span className="font-normal text-gray-400">optional</span></label>
+                <input type="datetime-local" value={settings.available_until} onChange={(e) => setField("available_until", e.target.value)} className="input w-full" />
+              </div>
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Time and attempts">
+            <div className="flex items-center gap-6 flex-wrap">
+              <Toggle checked={settings.time_limit_minutes !== ""} onChange={(v) => setField("time_limit_minutes", v ? 30 : "")} label="Time limit" hint="The test submits itself when time runs out" />
+              {settings.time_limit_minutes !== "" && (
+                <span className="flex items-center gap-2 text-sm text-gray-600">
+                  <input type="number" min={1} value={settings.time_limit_minutes} onChange={(e) => setField("time_limit_minutes", e.target.value)} className="input w-20 text-center" /> minutes
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-6 flex-wrap">
+              <Toggle checked={settings.allow_multiple_attempts} onChange={(v) => setField("allow_multiple_attempts", v)} label="Allow more than one attempt" hint="Students can take it again" />
+              {settings.allow_multiple_attempts && (
+                <span className="flex items-center gap-2 text-sm text-gray-600">
+                  up to <input type="number" min={2} value={settings.max_attempts} placeholder="∞" onChange={(e) => setField("max_attempts", e.target.value)} className="input w-20 text-center" /> attempts
+                </span>
+              )}
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Question order">
+            {drawCount === 0 && (
+              <Toggle checked={settings.randomize_questions} onChange={(v) => setField("randomize_questions", v)} label="Shuffle the questions" hint="Each student gets them in a different order" />
+            )}
+            <Toggle checked={settings.randomize_options} onChange={(v) => setField("randomize_options", v)} label="Shuffle the answer choices" hint="A, B, C, D come in a different order for each student" />
+            <div>
+              <Toggle
+                checked={drawCount > 0}
+                onChange={(v) => setField("draw_count", v ? Math.max(1, Math.min(blocks.length - 1, 1)) : "")}
+                label="Give each student a random selection"
+                hint={blocks.length > 1 ? `Pick some of the ${blocks.length} sections at random for every student` : "Split your questions into two or more sections to use this"}
+              />
+              {drawCount > 0 && (
+                <p className="flex items-center gap-2 text-sm text-gray-600 ml-12 mt-1">
+                  <input type="number" min={1} max={blocks.length} value={settings.draw_count} onChange={(e) => setField("draw_count", e.target.value)} className="input w-20 text-center" />
+                  of {plural(blocks.length, "section")} each
+                  {drawCount > blocks.length && <span className="text-red-600 font-medium">— there are only {blocks.length}</span>}
+                </p>
+              )}
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Scoring and feedback">
+            <div className="flex items-center gap-6 flex-wrap">
+              <Toggle checked={settings.passing_score_pct !== ""} onChange={(v) => setField("passing_score_pct", v ? 60 : "")} label="Pass mark" hint="Results show pass or fail" />
+              {settings.passing_score_pct !== "" && (
+                <span className="flex items-center gap-2 text-sm text-gray-600">
+                  <input type="number" min={0} max={100} value={settings.passing_score_pct} onChange={(e) => setField("passing_score_pct", e.target.value)} className="input w-20 text-center" /> % to pass
+                </span>
+              )}
+            </div>
+            <Toggle checked={settings.show_score === "at_end"} onChange={(v) => setField("show_score", v ? "at_end" : "never")} label="Show students their score" hint="Right after they submit" />
+            <div>
+              <p className="label">Show the right answers</p>
+              <Choice value={settings.show_correct_answers} onChange={(v) => setField("show_correct_answers", v)} options={[
+                { value: "never", label: "Never" },
+                { value: "per_question", label: "After each question", hint: "Good for practice" },
+                { value: "at_end", label: "After they submit" },
+                { value: "after_review", label: "After I grade", hint: "Once essays are marked" },
+              ]} />
+            </div>
+            <div>
+              <p className="label">Checkbox questions</p>
+              <Choice value={settings.multiple_select_scoring} onChange={(v) => setField("multiple_select_scoring", v)} options={[
+                { value: "all_or_nothing", label: "All or nothing", hint: "Points only when every box is right" },
+                { value: "partial", label: "Partial credit", hint: "Points for each right box" },
+              ]} />
+            </div>
+          </SettingsCard>
+
+          <SettingsCard title="Practice app">
+            <Toggle checked={settings.practice_enabled} onChange={(v) => setField("practice_enabled", v)} label="Let students study it in the QuizBuilder app"
+              hint="They scan a QR code (in Share) and practise offline on their phone" />
+          </SettingsCard>
+        </div>
+      )}
+
       </div>
+
+      {preview && id && <TestPreview testId={id} onClose={() => setPreview(false)} />}
+      {share && id && meta.link_token && (
+        <ShareDialog test={{ id, title: settings.title, access: settings.access, link_token: meta.link_token, practice_enabled: settings.practice_enabled }} onClose={() => setShare(false)} />
+      )}
+
+      <ShortcutSheet title="Editor" items={[
+        { keys: ["N"], label: "Add a question" },
+        { keys: ["Ctrl", "S"], label: "Save now (it also saves by itself)" },
+        { keys: ["Ctrl", "Enter"], label: "Save the open question" },
+        { keys: ["Enter"], label: "In an answer: add the next answer" },
+        { keys: ["Esc"], label: "Close the open question" },
+      ]} />
     </div>
   );
 }

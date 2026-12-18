@@ -12,6 +12,7 @@ export default function SettingsPage() {
   const [baseUrl, setBaseUrl] = useState("");
   const [draft, setDraft] = useState("");
   const [saved, setSaved] = useState(false);
+  const [origin, setOrigin] = useState("");  // read after mount: the server has no window
 
   function handleLogout() {
     clearAuthCookies();
@@ -19,6 +20,7 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
+    setOrigin(window.location.origin);
     const stored = localStorage.getItem(LS_BASE_URL_KEY) || window.location.origin;
     setBaseUrl(stored);
     setDraft(stored);
@@ -73,7 +75,7 @@ export default function SettingsPage() {
             onClick={handleReset}
             className="mt-2 text-xs text-gray-400 hover:text-gray-600"
           >
-            Reset to current origin ({typeof window !== "undefined" ? window.location.origin : ""})
+            Reset to this browser&apos;s address ({origin})
           </button>
         </div>
 

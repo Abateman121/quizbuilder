@@ -1,10 +1,24 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { api, API_BASE } from "@/lib/api";
 import RichTextViewer, { tiptapToText } from "@/components/RichTextViewer";
+import { typeInfo, plural } from "@/lib/questionTypes";
+
+/*
+ * The student's side of a test.
+ *
+ *   info → (start) → questions → review → result
+ *
+ * - Answers save as they change: choices at once, typing after a short pause.
+ *   Each question has its own queue, so a slow save never drops a newer answer.
+ * - The attempt id is kept in this browser, so a reload or dropped connection
+ *   resumes the same attempt with its answers (GET /sessions/{id}/resume).
+ * - When time runs out the answers are submitted automatically.
+ */
 
 type Option = { id: string; content_json: any };
 type Question = {
@@ -12,605 +26,706 @@ type Question = {
   options_json: any; points: number; order: number;
   block_title: string | null; context_json: any;
 };
-type Session = { id: string; test_id: string; status: string; expires_at: string | null; show_correct_answers: string; questions: Question[] };
-type PerQuestionFeedback = {
-  is_correct: boolean | null;
-  needs_review: boolean;
-  auto_score: number | null;
-  correct_answer: any;
-  options_json: any;
+type Session = {
+  id: string; test_id: string; status: string; expires_at: string | null;
+  show_correct_answers: string; questions: Question[];
 };
+type TestInfo = {
+  title: string; description: string | null; question_count: number; time_limit_minutes: number | null;
+  access: string; allow_multiple_attempts: boolean; max_attempts: number | null; show_score: string;
+  available: boolean; available_from: string | null; available_until: string | null;
+};
+type Feedback = { is_correct: boolean | null; needs_review: boolean; auto_score: number | null; correct_answer: any; options_json: any };
 type AnswerResult = {
-  question_id: string; type: string; prompt_json: any;
-  options_json: any; correct_answer: any;
+  question_id: string; type: string; prompt_json: any; options_json: any; correct_answer: any;
   value: any; auto_score: number | null; needs_review: boolean; is_correct: boolean | null;
 };
 type Result = {
   session_id: string; status: string; score_pct: number | null; passed: boolean | null;
   show_score: boolean; show_correct_answers: string; answers: AnswerResult[];
 };
+type SaveStatus = "idle" | "saving" | "saved" | "retrying";
 
-function Timer({ expiresAt, onExpire }: { expiresAt: string; onExpire: () => void }) {
-  const [secs, setSecs] = useState(0);
-  useEffect(() => {
-    const calc = () => Math.max(0, Math.round((new Date(expiresAt).getTime() - Date.now()) / 1000));
-    setSecs(calc());
-    const iv = setInterval(() => {
-      const s = calc();
-      setSecs(s);
-      if (s === 0) { clearInterval(iv); onExpire(); }
-    }, 1000);
-    return () => clearInterval(iv);
-  }, [expiresAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const m = Math.floor(secs / 60), s = secs % 60;
-  return (
-    <span className={`font-mono text-sm ${secs < 60 ? "text-red-600 font-bold" : "text-gray-600"}`}>
-      {m}:{String(s).padStart(2, "0")}
-    </span>
-  );
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const CHOICE = ["multiple_choice", "multiple_select"];
+
+/** True/false answers are "true"/"false"; older questions stored option ids "A"/"B". */
+function tfWord(raw: any): string {
+  const v = String(raw?.value ?? raw ?? "").toLowerCase();
+  return v === "a" ? "true" : v === "b" ? "false" : v;
+}
+const storeKey = (token: string) => `qb_attempt_${token.toUpperCase()}`;
+
+function isAnswered(q: Question, v: any): boolean {
+  if (!typeInfo(q.type).answerable || ["audio_prompt", "video_prompt"].includes(q.type)) return false;
+  if (v == null) return false;
+  if (Array.isArray(v.selected)) return v.selected.length > 0;
+  if (typeof v.selected === "string") return v.selected !== "";
+  if (typeof v.text === "string") return v.text.trim() !== "";
+  return false;
 }
 
-function OptionView({ content_json }: { content_json: any }) {
-  return <RichTextViewer content={content_json} className="inline" />;
-}
+const needsAnswer = (q: Question) => typeInfo(q.type).answerable && !["audio_prompt", "video_prompt"].includes(q.type);
+
+// ── Media helpers (unchanged behaviour) ───────────────────────────────────────
 
 function SpeakButton({ text }: { text: string }) {
   const [speaking, setSpeaking] = useState(false);
-
   function speak() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const utt = new SpeechSynthesisUtterance(text);
-    utt.lang = "en-US";
-    utt.rate = 0.85;
+    utt.lang = "en-US"; utt.rate = 0.85;
     utt.onstart = () => setSpeaking(true);
     utt.onend = () => setSpeaking(false);
     utt.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utt);
   }
-
   return (
-    <button
-      onClick={speak}
-      className={`mt-4 px-8 py-4 rounded-2xl border-2 text-base font-semibold transition ${
-        speaking
-          ? "border-amber-500 bg-amber-50 text-amber-700"
-          : "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
-      }`}
-    >
-      {speaking ? "🔊 Speaking…" : "🔊 Play word"}
+    <button onClick={speak}
+      className={`mt-4 px-8 py-4 rounded-2xl border-2 text-base font-semibold transition ${speaking ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 bg-white text-gray-800 hover:border-amber-400"}`}>
+      {speaking ? "🔊 Speaking…" : "🔊 Play the word"}
     </button>
   );
 }
 
-function AudioPromptPlayer({ mediaRef, promptText, apiBase }: { mediaRef: any; promptText: string; apiBase: string }) {
-  // If a real audio file exists, use it. Otherwise fall back to browser SpeechSynthesis.
-  if (mediaRef?.media_file_id) {
-    const src = `${apiBase}/media/${mediaRef.media_file_id}`;
-    // Use src directly on <audio> (not <source> child) and no autoPlay —
-    // browsers block autoPlay silently and it can prevent manual play from working.
-    return (
-      <audio
-        controls
-        src={src}
-        preload="auto"
-        className="w-full mt-4 rounded"
-      />
-    );
-  }
+function AudioPromptPlayer({ mediaRef, promptText }: { mediaRef: any; promptText: string }) {
+  if (mediaRef?.media_file_id) return <audio controls src={`${API_BASE}/media/${mediaRef.media_file_id}`} preload="auto" className="w-full mt-4 rounded" />;
   return <SpeakButton text={promptText} />;
 }
 
-/**
- * BlockContext — renders the shared context above a block's questions.
- * Handles audio nodes (media_file_id or TTS), video nodes, and falls back
- * to RichTextViewer for text/passage content.
- */
-function BlockContext({ context_json, apiBase }: { context_json: any; apiBase: string }) {
+function BlockContext({ context_json }: { context_json: any }) {
   if (!context_json) return null;
-
-  // Check if context is a pure audio node (single audio node doc)
   const nodes: any[] = context_json?.content ?? [];
-  const isAudioOnly =
-    nodes.length === 1 && nodes[0]?.type === "audio";
-  const isVideoOnly =
-    nodes.length === 1 && nodes[0]?.type === "video";
-
-  if (isAudioOnly) {
-    const attrs = nodes[0].attrs ?? {};
+  if (nodes.length === 1 && nodes[0]?.type === "audio") {
+    const a = nodes[0].attrs ?? {};
     return (
-      <div className="flex flex-col items-center py-4 mb-4 bg-blue-50 rounded-xl border border-blue-100">
-        <p className="text-sm text-blue-600 mb-3">Listen carefully:</p>
-        <AudioPromptPlayer
-          mediaRef={attrs.media_file_id ? { media_file_id: attrs.media_file_id, mime_type: attrs.mime_type ?? "audio/mpeg" } : null}
-          promptText={attrs.text ?? ""}
-          apiBase={apiBase}
-        />
+      <div className="flex flex-col items-center py-4 mb-5 bg-gray-50 rounded-xl border border-gray-200">
+        <p className="text-sm text-gray-600 mb-1">Listen carefully</p>
+        <AudioPromptPlayer mediaRef={a.media_file_id ? { media_file_id: a.media_file_id, mime_type: a.mime_type ?? "audio/mpeg" } : null} promptText={a.text ?? ""} />
       </div>
     );
   }
-
-  if (isVideoOnly) {
-    const attrs = nodes[0].attrs ?? {};
-    if (attrs.media_file_id) {
-      const src = `${apiBase}/media/${attrs.media_file_id}`;
-      return (
-        <div className="mb-4">
-          <video controls className="w-full rounded-xl max-h-64">
-            <source src={src} type={attrs.mime_type ?? "video/mp4"} />
-          </video>
-        </div>
-      );
-    }
-    return null;
+  if (nodes.length === 1 && nodes[0]?.type === "video") {
+    const a = nodes[0].attrs ?? {};
+    return a.media_file_id ? (
+      <video controls className="w-full rounded-xl max-h-72 mb-5"><source src={`${API_BASE}/media/${a.media_file_id}`} type={a.mime_type ?? "video/mp4"} /></video>
+    ) : null;
   }
-
-  // Generic rich-text context (passage, heading, etc.)
   return (
-    <div className="mb-5 p-4 bg-gray-50 rounded-xl border border-gray-200">
+    <div className="mb-5 p-4 bg-gray-50 rounded-xl border border-gray-200 max-h-[40vh] overflow-y-auto">
       <RichTextViewer content={context_json} className="text-sm text-gray-800 leading-relaxed" />
     </div>
   );
 }
 
-function MediaPlayer({ mediaRef, apiBase }: { mediaRef: any; apiBase: string }) {
-  if (!mediaRef?.media_file_id) return null;
-  const src = `${apiBase}/media/${mediaRef.media_file_id}`;
-  if (mediaRef.mime_type?.startsWith("video/")) {
-    return (
-      <video controls className="w-full mt-3 rounded max-h-64">
-        <source src={src} type={mediaRef.mime_type} />
-        Your browser does not support video playback.
-      </video>
-    );
-  }
-  return null;
+function Timer({ expiresAt, onExpire }: { expiresAt: string; onExpire: () => void }) {
+  const [secs, setSecs] = useState<number | null>(null);
+  const fired = useRef(false);
+  useEffect(() => {
+    const calc = () => Math.max(0, Math.round((new Date(expiresAt).getTime() - Date.now()) / 1000));
+    const tick = () => {
+      const s = calc(); setSecs(s);
+      if (s === 0 && !fired.current) { fired.current = true; onExpire(); }
+    };
+    tick();
+    const iv = setInterval(tick, 1000);
+    return () => clearInterval(iv);
+  }, [expiresAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (secs === null) return null;
+  const m = Math.floor(secs / 60), s = secs % 60;
+  const low = secs < 60, warn = secs < 300;
+  return (
+    <span className={`font-mono text-sm px-2 py-0.5 rounded-md ${low ? "bg-red-100 text-red-700 font-bold animate-pulse" : warn ? "bg-amber-100 text-amber-800 font-semibold" : "text-gray-600"}`}
+      title="Time left" aria-live={low ? "polite" : "off"}>
+      ⏱ {m}:{String(s).padStart(2, "0")}
+    </span>
+  );
 }
+
+function Brand({ small }: { small?: boolean }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Image src="/icon-64.png" alt="" width={small ? 22 : 30} height={small ? 22 : 30} />
+      <span className={`font-bold text-gray-900 ${small ? "text-sm" : "text-lg"}`}>Quiz<span className="text-amber-500">Builder</span></span>
+    </div>
+  );
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 px-4 py-10">
+      <div className="mb-6"><Brand /></div>
+      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-7 w-full max-w-md">{children}</div>
+    </div>
+  );
+}
+
+// ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function TakePage() {
   const { token } = useParams() as { token: string };
-  const [email, setEmail] = useState("");
+  const code = token.toUpperCase();
+
+  const [info, setInfo] = useState<TestInfo | null>(null);
+  const [infoError, setInfoError] = useState("");
+  const [booting, setBooting] = useState(true);
+  const [name, setName] = useState("");
   const [accessCode, setAccessCode] = useState("");
-  const [needsLogin, setNeedsLogin] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
-  const [started, setStarted] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [current, setCurrent] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [result, setResult] = useState<Result | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [perQuestionFeedback, setPerQuestionFeedback] = useState<Record<string, PerQuestionFeedback>>({});
-  const saving = useRef(false);
-  const apiBase = API_BASE;
+  const [notice, setNotice] = useState("");
+  const [feedback, setFeedback] = useState<Record<string, Feedback>>({});
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
 
-  async function handleStart(authToken?: string) {
-    setLoading(true); setError("");
+  // Save queue: newest value per question, one request in flight per question
+  const latest = useRef<Record<string, any>>({});
+  const inFlight = useRef<Record<string, Promise<void> | undefined>>({});
+  const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const dirty = useRef<Set<string>>(new Set());
+  const sessionRef = useRef<Session | null>(null);
+  sessionRef.current = session;
+
+  // ── Boot: resume an attempt in this browser, else show the test info ──
+  useEffect(() => {
+    (async () => {
+      const saved = typeof window !== "undefined" ? localStorage.getItem(storeKey(code)) : null;
+      if (saved) {
+        try {
+          const r = await api.get(`/sessions/${saved}/resume`);
+          const { answers: savedAnswers, ...sess } = r.data;
+          setSession(sess); setAnswers(savedAnswers ?? {}); latest.current = { ...(savedAnswers ?? {}) };
+          const firstOpen = sess.questions.findIndex((q: Question) => needsAnswer(q) && !isAnswered(q, savedAnswers?.[q.id]));
+          setCurrent(firstOpen >= 0 ? firstOpen : 0);
+          setNotice("Welcome back — your answers were saved. Carry on where you left off.");
+          setBooting(false);
+          return;
+        } catch (e: any) {
+          if (e?.response?.status === 409) {
+            try { setResult((await api.get(`/sessions/${saved}/result`)).data); setBooting(false); return; } catch { /* fall through */ }
+          }
+          localStorage.removeItem(storeKey(code));
+        }
+      }
+      try { setInfo((await api.get(`/sessions/take/${code}/info`)).data); }
+      catch (e: any) {
+        setInfoError(e?.response?.status === 404
+          ? `There's no test with the code ${code}. Check the code with your teacher.`
+          : "Can't reach the test right now. Check your internet connection and reload the page.");
+      }
+      setBooting(false);
+    })();
+  }, [code]);
+
+  // ── Saving ──
+  const flushOne = useCallback(async (qId: string): Promise<void> => {
+    const s = sessionRef.current;
+    if (!s) return;
+    if (inFlight.current[qId]) { await inFlight.current[qId]; if (!dirty.current.has(qId)) return; }
+    const value = latest.current[qId];
+    dirty.current.delete(qId);
+    setSaveStatus("saving");
+    const p = (async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await api.put(`/sessions/${s.id}/answers/${qId}`, { value });
+          break;
+        } catch (e: any) {
+          const status = e?.response?.status;
+          if (status && status < 500) throw e;         // expired / submitted: don't retry
+          setSaveStatus("retrying");
+          await new Promise((r) => setTimeout(r, Math.min(8000, 1000 * 2 ** attempt)));
+        }
+      }
+    })();
+    inFlight.current[qId] = p.then(() => undefined, () => undefined);
+    try {
+      await p;
+      if (dirty.current.has(qId)) return flushOne(qId);   // a newer value came in meanwhile
+      setSaveStatus(Object.values(inFlight.current).some(Boolean) ? "saving" : "saved");
+    } catch (e: any) {
+      setError(e?.response?.data?.detail ?? "Your answer could not be saved.");
+    } finally {
+      inFlight.current[qId] = undefined;
+      if (!Object.values(inFlight.current).some(Boolean) && !dirty.current.size) setSaveStatus("saved");
+    }
+  }, []);
+
+  const flushAll = useCallback(async () => {
+    Object.entries(timers.current).forEach(([qId, t]) => { clearTimeout(t); dirty.current.add(qId); });
+    timers.current = {};
+    const ids = Array.from(new Set([...Array.from(dirty.current), ...Object.keys(inFlight.current).filter((k) => inFlight.current[k])]));
+    await Promise.all(ids.map((id) => flushOne(id)));
+  }, [flushOne]);
+
+  function answer(qId: string, value: any, typing = false) {
+    setAnswers((a) => ({ ...a, [qId]: value }));
+    latest.current[qId] = value;
+    dirty.current.add(qId);
+    clearTimeout(timers.current[qId]);
+    if (typing) {
+      setSaveStatus("saving");
+      timers.current[qId] = setTimeout(() => { delete timers.current[qId]; flushOne(qId); }, 600);
+    } else flushOne(qId);
+  }
+
+  // Leaving with unsaved typing: warn
+  useEffect(() => {
+    if (!session || result) return;
+    const h = (e: BeforeUnloadEvent) => { if (dirty.current.size || Object.keys(timers.current).length) e.preventDefault(); };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [session, result]);
+
+  // ── Start / submit ──
+  async function start(authToken?: string) {
+    setBusy(true); setError("");
     try {
       const cfg = authToken ? { headers: { Authorization: `Bearer ${authToken}` } } : undefined;
-      const res = await api.post(`/sessions/take/${token.toUpperCase()}`, {
-        taker_email: email || null,
-        access_code: accessCode.trim() || null,
-      }, cfg);
-      setSession(res.data);
-      setStarted(true);
+      const res = await api.post(`/sessions/take/${code}`, { taker_email: name.trim() || null, access_code: accessCode.trim() || null }, cfg);
+      localStorage.setItem(storeKey(code), res.data.id);
+      setSession(res.data); setCurrent(0);
     } catch (e: any) {
-      if (!e?.response) {
-        setError("Connection error. Please try again — if the problem persists, contact your instructor.");
-      } else if (e.response.status === 401) {
-        // Registered-access test — reveal the login form.
-        setNeedsLogin(true);
-        setError("This test requires you to log in.");
-      } else {
-        const detail = e.response.data?.detail;
-        setError(typeof detail === "string" ? detail : "Could not start the test. Check the code and try again.");
-      }
-    }
-    finally { setLoading(false); }
+      if (!e?.response) setError("Connection problem — check your internet and try again.");
+      else if (e.response.status === 401) { setInfo((i) => i ? { ...i, access: "registered" } : i); setError("Sign in to take this test."); }
+      else { const d = e.response.data?.detail; setError(typeof d === "string" ? d : "Could not start the test."); }
+    } finally { setBusy(false); }
   }
 
-  async function handleLogin() {
+  async function login() {
     if (!loginEmail || !loginPassword) { setError("Enter your email and password."); return; }
-    setLoading(true); setError("");
+    setBusy(true); setError("");
     try {
       const res = await api.post("/auth/login", { email: loginEmail, password: loginPassword });
-      // Retry the start with the taker's own token (not stored as a cookie — this is a shared device).
-      await handleStart(res.data.access_token);
+      await start(res.data.access_token);  // token used once, not stored: this may be a shared device
     } catch (e: any) {
-      const detail = e?.response?.data?.detail;
-      setError(typeof detail === "string" ? detail : "Login failed. Check your email and password.");
-      setLoading(false);
+      const d = e?.response?.data?.detail;
+      setError(typeof d === "string" ? d : "Sign-in failed. Check your email and password.");
+      setBusy(false);
     }
   }
 
-  async function saveAnswer(qId: string, value: any) {
-    if (!session || saving.current) return;
-    saving.current = true;
-    try { await api.put(`/sessions/${session.id}/answers/${qId}`, { value }); }
-    finally { saving.current = false; }
-  }
-
-  async function checkAnswer(qId: string, value: any) {
-    if (!session) return;
+  const submit = useCallback(async (auto = false) => {
+    const s = sessionRef.current;
+    if (!s) return;
+    setBusy(true); setError("");
     try {
-      const res = await api.post(`/sessions/${session.id}/check/${qId}`, { value });
-      setPerQuestionFeedback((f) => ({ ...f, [qId]: res.data }));
-    } catch { /* ignore — feedback is optional */ }
-  }
-
-  function handleAnswer(qId: string, value: any) {
-    setAnswers((a) => { const next = { ...a, [qId]: value }; saveAnswer(qId, next[qId]); return next; });
-  }
-
-  async function handleSubmit() {
-    if (!session) return;
-    if (!confirm("Submit your answers? This cannot be undone.")) return;
-    setLoading(true);
-    try {
-      const res = await api.post(`/sessions/${session.id}/submit`);
+      if (!auto) await flushAll();
+      else await Promise.race([flushAll(), new Promise((r) => setTimeout(r, 3000))]);
+      const res = await api.post(`/sessions/${s.id}/submit`);
       setResult(res.data);
-    } catch (e: any) { setError(e?.response?.data?.detail ?? "Submit failed"); }
-    finally { setLoading(false); }
+      setNotice(auto ? "Time's up — your answers were submitted." : "");
+      window.scrollTo(0, 0);
+    } catch (e: any) {
+      const d = e?.response?.data?.detail;
+      if (typeof d === "string" && /already submitted/i.test(d)) {
+        try { setResult((await api.get(`/sessions/${s.id}/result`)).data); return; } catch { /* show error */ }
+      }
+      setError(typeof d === "string" ? d : "Could not submit — check your connection and try again. Your answers are saved.");
+    } finally { setBusy(false); }
+  }, [flushAll]);
+
+  async function check(q: Question) {
+    const s = sessionRef.current;
+    if (!s) return;
+    try { setFeedback((f) => ({ ...f, [q.id]: undefined as any })); const r = await api.post(`/sessions/${s.id}/check/${q.id}`, { value: answers[q.id] }); setFeedback((f) => ({ ...f, [q.id]: r.data })); }
+    catch { setError("Could not check the answer."); }
   }
 
-  // Landing
-  if (!started) return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="bg-white rounded-2xl shadow p-8 w-full max-w-sm space-y-5">
-        <div className="flex items-center justify-center gap-2.5">
-          <Image src="/icon-64.png" alt="QuizBuilder" width={32} height={32} />
-          <h1 className="text-2xl font-bold text-amber-500">QuizBuilder</h1>
-        </div>
-        <p className="text-sm text-gray-500 text-center">
-          {needsLogin ? "Log in to take this test" : "Enter your email to start (optional)"}
+  // ── Keyboard ──
+  const questions = session?.questions ?? [];
+  const q = questions[current];
+  useEffect(() => {
+    if (!session || result || reviewing || !q) return;
+    function onKey(e: KeyboardEvent) {
+      const t = e.target as HTMLElement;
+      const typing = ["INPUT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (typing) { if (e.key === "Escape") t.blur(); return; }
+      if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); next(); return; }
+      if (e.key === "ArrowLeft") { e.preventDefault(); setCurrent((c) => Math.max(0, c - 1)); return; }
+      const k = e.key.toUpperCase();
+      if (q.type === "true_false" && (k === "T" || k === "F" || k === "1" || k === "2")) {
+        answer(q.id, { selected: k === "T" || k === "1" ? "true" : "false" }); return;
+      }
+      if (CHOICE.includes(q.type) && Array.isArray(q.options_json)) {
+        const idx = /^[1-9]$/.test(k) ? Number(k) - 1 : LETTERS.indexOf(k);
+        const opt = q.options_json[idx];
+        if (k.length === 1 && opt) pick(q, opt.id);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  function pick(q: Question, optId: string) {
+    if (feedback[q.id]) return; // locked after checking
+    if (q.type === "multiple_select") {
+      const sel: string[] = answers[q.id]?.selected ?? [];
+      answer(q.id, { selected: sel.includes(optId) ? sel.filter((x) => x !== optId) : [...sel, optId] });
+    } else answer(q.id, { selected: optId });
+  }
+  function next() {
+    if (current < questions.length - 1) { setCurrent(current + 1); window.scrollTo(0, 0); }
+    else setReviewing(true);
+  }
+
+  // ── Screens ──
+
+  if (booting) return <Shell><p className="text-center text-gray-400 py-6">Loading…</p></Shell>;
+
+  if (result) return <ResultScreen result={result} notice={notice} />;
+
+  if (!session) {
+    if (infoError) return (
+      <Shell>
+        <p className="text-gray-800 font-semibold mb-2">Test not found</p>
+        <p className="text-sm text-gray-600 mb-5">{infoError}</p>
+        <Link href="/join" className="btn-primary w-full block text-center py-2.5">Enter a different code</Link>
+      </Shell>
+    );
+    if (!info) return null;
+    const fmt = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const notYet = !info.available && info.available_from && new Date(info.available_from) > new Date();
+    return (
+      <Shell>
+        <h1 className="text-xl font-bold text-gray-900">{info.title}</h1>
+        {info.description && <p className="text-sm text-gray-600 mt-1.5 whitespace-pre-line">{info.description}</p>}
+        <ul className="mt-4 grid grid-cols-2 gap-2 text-sm">
+          <li className="bg-gray-50 rounded-lg px-3 py-2"><span className="block text-xs text-gray-400">Questions</span><span className="font-semibold text-gray-800">{info.question_count}</span></li>
+          <li className="bg-gray-50 rounded-lg px-3 py-2"><span className="block text-xs text-gray-400">Time</span><span className="font-semibold text-gray-800">{info.time_limit_minutes ? `${info.time_limit_minutes} min` : "No limit"}</span></li>
+        </ul>
+        <p className="text-xs text-gray-500 mt-3">
+          Your answers save as you go — if you lose connection, open this link again to continue.
+          {info.time_limit_minutes ? " The timer starts when you press Start." : ""}
+          {info.allow_multiple_attempts ? (info.max_attempts ? ` You can take it up to ${info.max_attempts} times.` : " You can take it more than once.") : " You can take it once."}
         </p>
-        {error && <p className="text-sm text-red-600 bg-red-50 rounded px-3 py-2">{error}</p>}
-        {needsLogin ? (
-          <>
-            <input type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)}
-              placeholder="Email" autoComplete="username" className="input w-full" />
-            <input type="password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleLogin(); }}
-              placeholder="Password" autoComplete="current-password" className="input w-full" />
-            <button onClick={handleLogin} disabled={loading} className="btn-primary w-full">
-              {loading ? "Signing in…" : "Log in & start →"}
-            </button>
-          </>
+
+        {!info.available ? (
+          <p className="mt-5 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5">
+            {notYet ? <>This test opens on <strong>{fmt(info.available_from!)}</strong>.</> : "This test has closed."}
+          </p>
+        ) : info.access === "registered" ? (
+          <form className="mt-5 space-y-2.5" onSubmit={(e) => { e.preventDefault(); login(); }}>
+            <p className="text-sm font-medium text-gray-700">Sign in with the account your teacher gave you</p>
+            <input type="email" value={loginEmail} onChange={(e) => setLoginEmail(e.target.value)} placeholder="Email" autoComplete="username" className="input w-full" />
+            <input type="password" value={loginPassword} onChange={(e) => setLoginPassword(e.target.value)} placeholder="Password" autoComplete="current-password" className="input w-full" />
+            {error && <p className="text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+            <button type="submit" disabled={busy} className="btn-primary w-full py-2.5">{busy ? "Signing in…" : "Sign in and start"}</button>
+          </form>
         ) : (
-          <>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-              placeholder="your@email.com (optional)" className="input w-full" />
-            <input type="text" value={accessCode}
-              onChange={(e) => setAccessCode(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") handleStart(); }}
-              placeholder="Access code (if you were given one)"
-              autoCapitalize="characters" autoComplete="off"
-              className="input w-full uppercase tracking-widest" />
-            <button onClick={() => handleStart()} disabled={loading} className="btn-primary w-full">
-              {loading ? "Starting…" : "Start Test →"}
+          <form className="mt-5 space-y-3" onSubmit={(e) => { e.preventDefault(); start(); }}>
+            <div>
+              <label className="label" htmlFor="name">Your name or email</label>
+              <input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="So your teacher knows it's you" autoComplete="name" className="input w-full" autoFocus={info.access !== "code"} />
+            </div>
+            {info.access === "code" && (
+              <div>
+                <label className="label" htmlFor="code">Access code</label>
+                <input id="code" value={accessCode} onChange={(e) => setAccessCode(e.target.value.toUpperCase())} placeholder="From your teacher"
+                  autoCapitalize="characters" autoComplete="off" spellCheck={false} autoFocus
+                  className="input w-full font-mono tracking-widest uppercase" />
+              </div>
+            )}
+            {error && <p className="text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+            <button type="submit" disabled={busy || (info.access === "code" && !accessCode.trim())} className="btn-primary w-full py-2.5 text-base">
+              {busy ? "Starting…" : "Start the test"}
             </button>
-          </>
+          </form>
         )}
+      </Shell>
+    );
+  }
+
+  const answerable = questions.filter(needsAnswer);
+  const answeredCount = answerable.filter((x) => isAnswered(x, answers[x.id])).length;
+  const unanswered = questions.map((x, i) => ({ x, i })).filter(({ x }) => needsAnswer(x) && !isAnswered(x, answers[x.id]));
+
+  const header = (
+    <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
+      <div className="max-w-3xl mx-auto px-4 h-12 flex items-center justify-between gap-3">
+        <Brand small />
+        <div className="flex items-center gap-3 text-xs">
+          <span className={saveStatus === "retrying" ? "text-red-600 font-semibold" : "text-gray-400"}>
+            {saveStatus === "saving" ? "Saving…" : saveStatus === "saved" ? "✓ Saved" : saveStatus === "retrying" ? "Offline — will retry" : ""}
+          </span>
+          <span className="text-gray-500"><strong className="text-gray-800">{answeredCount}</strong>/{answerable.length} answered</span>
+          {session.expires_at && <Timer expiresAt={session.expires_at} onExpire={() => submit(true)} />}
+        </div>
       </div>
+      <div className="h-1 bg-gray-100">
+        <div className="h-1 bg-amber-500 transition-all" style={{ width: `${answerable.length ? (answeredCount / answerable.length) * 100 : 0}%` }} />
+      </div>
+    </header>
+  );
+
+  // Review before submitting
+  if (reviewing) return (
+    <div className="min-h-screen bg-gray-50">
+      {header}
+      <main className="max-w-2xl mx-auto px-4 py-8">
+        <h1 className="text-xl font-bold text-gray-900">Ready to hand in?</h1>
+        <p className="text-sm text-gray-600 mt-1">
+          {unanswered.length
+            ? <>You haven&apos;t answered <strong>{plural(unanswered.length, "question")}</strong>. Click one to go back to it.</>
+            : "You've answered every question. You can still go back and change anything."}
+        </p>
+        <div className="grid grid-cols-8 sm:grid-cols-10 gap-2 mt-5">
+          {questions.map((x, i) => !needsAnswer(x) ? null : (
+            <button key={x.id} onClick={() => { setReviewing(false); setCurrent(i); }}
+              className={`h-10 rounded-lg text-sm font-semibold border-2 transition ${isAnswered(x, answers[x.id]) ? "border-amber-400 bg-amber-50 text-amber-800" : "border-dashed border-gray-300 text-gray-400 hover:border-gray-400"}`}
+              title={tiptapToText(x.prompt_json).slice(0, 80)}>
+              {answerable.indexOf(x) + 1}
+            </button>
+          ))}
+        </div>
+        {error && <p className="mt-5 text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+        <div className="mt-8 flex items-center justify-between">
+          <button onClick={() => setReviewing(false)} className="btn-outline">← Back to the questions</button>
+          <button onClick={() => submit()} disabled={busy} className="btn-primary px-6 py-2.5 text-base">
+            {busy ? "Submitting…" : unanswered.length ? "Submit anyway" : "Submit my answers"}
+          </button>
+        </div>
+        <p className="text-xs text-gray-400 mt-3 text-right">You can&apos;t change your answers after submitting.</p>
+      </main>
     </div>
   );
 
-  // Result
-  if (result) {
-    const showReview = result.show_correct_answers === "at_end" || result.show_correct_answers === "per_question";
-    return (
-      <div className="min-h-screen bg-gray-50 py-10 px-4">
-        <div className="max-w-2xl mx-auto space-y-6">
-          {/* Score card */}
-          <div className="bg-white rounded-2xl shadow p-8 text-center space-y-3">
-            <h1 className="text-2xl font-bold text-gray-900">Test Complete</h1>
-            {result.show_score && result.score_pct !== null ? (
-              <>
-                <p className="text-6xl font-bold text-amber-500">{result.score_pct}%</p>
-                {result.passed !== null && (
-                  <p className={`text-lg font-semibold ${result.passed ? "text-green-600" : "text-red-500"}`}>
-                    {result.passed ? "Passed ✓" : "Not passed"}
-                  </p>
-                )}
-              </>
-            ) : (
-              <p className="text-gray-500">Your answers have been submitted.</p>
-            )}
+  if (!q) return null;
+  const info2 = typeInfo(q.type);
+  const fb = feedback[q.id];
+  const perQuestion = session.show_correct_answers === "per_question";
+  const qNumber = needsAnswer(q) ? answerable.indexOf(q) + 1 : null;
+  const correctIds = (c: any): string[] => Array.isArray(c) ? c.map(String) : c == null ? [] : [String(c?.value ?? c)];
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col">
+      {header}
+
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-6">
+        {notice && (
+          <div className="mb-4 text-sm text-gray-700 bg-white border border-amber-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
+            <span>{notice}</span>
+            <button onClick={() => setNotice("")} className="text-gray-400 hover:text-gray-700" aria-label="Dismiss">✕</button>
           </div>
+        )}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 sm:p-8">
+          {q.block_title && <p className="text-xs font-bold text-amber-600 uppercase tracking-wide mb-3">{q.block_title}</p>}
+          <BlockContext context_json={q.context_json} />
 
-          {/* Per-question review */}
-          {showReview && result.answers.length > 0 && (
-            <div className="space-y-4">
-              <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide px-1">Review</h2>
-              {result.answers.map((a, i) => {
-                const takerText = a.value?.text ?? a.value?.selected ?? null;
-                const isMulti = Array.isArray(a.correct_answer);
+          <p className="text-xs text-gray-400 mb-2">
+            {qNumber ? <>Question {qNumber} of {answerable.length} · {plural(q.points, "point")}</> : info2.label}
+            {q.type === "multiple_select" && <span className="ml-2 text-gray-600 font-medium">Choose all that apply</span>}
+          </p>
+
+          {q.type === "audio_prompt" ? (
+            <div className="flex flex-col items-center py-4">
+              <p className="text-sm text-gray-500 mb-2">Listen carefully, then answer the next question.</p>
+              <AudioPromptPlayer mediaRef={q.options_json} promptText={tiptapToText(q.prompt_json)} />
+            </div>
+          ) : (
+            <RichTextViewer content={q.prompt_json} className="text-lg text-gray-900 leading-relaxed" />
+          )}
+          {q.type === "video_prompt" && q.options_json?.media_file_id && (
+            <video controls className="w-full mt-3 rounded max-h-72"><source src={`${API_BASE}/media/${q.options_json.media_file_id}`} type={q.options_json.mime_type} /></video>
+          )}
+
+          {/* Answers */}
+          {CHOICE.includes(q.type) && Array.isArray(q.options_json) && (
+            <div className="space-y-2 mt-5" role={q.type === "multiple_select" ? "group" : "radiogroup"}>
+              {q.options_json.map((opt: Option, i: number) => {
+                const sel = answers[q.id]?.selected;
+                const chosen = Array.isArray(sel) ? sel.includes(opt.id) : sel === opt.id;
+                const right = fb && !fb.needs_review && correctIds(fb.correct_answer).includes(String(opt.id));
+                const wrong = fb && !fb.needs_review && chosen && !right;
                 return (
-                  <div key={a.question_id} className={`bg-white rounded-2xl border-2 p-5 space-y-3 ${
-                    a.is_correct === true ? "border-green-300" :
-                    a.is_correct === false ? "border-red-300" :
-                    "border-gray-100"
-                  }`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="text-xs text-gray-400">Q{i + 1}</p>
-                      {a.is_correct === true && <span className="text-xs font-semibold text-green-600 bg-green-50 px-2 py-0.5 rounded-full">Correct ✓</span>}
-                      {a.is_correct === false && <span className="text-xs font-semibold text-red-500 bg-red-50 px-2 py-0.5 rounded-full">Incorrect ✗</span>}
-                      {a.needs_review && <span className="text-xs font-semibold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">Needs review</span>}
-                    </div>
-
-                    <RichTextViewer content={a.prompt_json} className="text-sm text-gray-800" />
-
-                    {/* Choice options with highlighting */}
-                    {Array.isArray(a.options_json) && a.options_json.length > 0 && (
-                      <div className="space-y-1.5">
-                        {a.options_json.map((opt: any) => {
-                          const takerPicked = isMulti
-                            ? Array.isArray(takerText) && takerText.includes(opt.id)
-                            : takerText === opt.id;
-                          const isCorrectOpt = isMulti
-                            ? Array.isArray(a.correct_answer) && a.correct_answer.includes(opt.id)
-                            : a.correct_answer === opt.id;
-                          return (
-                            <div key={opt.id} className={`px-3 py-2 rounded-lg border text-sm flex items-center gap-2 ${
-                              isCorrectOpt ? "border-green-400 bg-green-50 text-green-800" :
-                              takerPicked ? "border-red-300 bg-red-50 text-red-700" :
-                              "border-gray-100 text-gray-600"
-                            }`}>
-                              <span className="font-medium shrink-0">{opt.id}.</span>
-                              <RichTextViewer content={opt.content_json} className="inline" />
-                              {isCorrectOpt && <span className="ml-auto text-xs text-green-600 shrink-0">✓</span>}
-                              {takerPicked && !isCorrectOpt && <span className="ml-auto text-xs text-red-500 shrink-0">✗ your answer</span>}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Text answer */}
-                    {(a.type === "short_text" || a.type === "long_text") && (
-                      <div className="space-y-1">
-                        <p className="text-xs text-gray-400">Your answer:</p>
-                        <p className="text-sm text-gray-700 bg-gray-50 rounded px-3 py-2">{takerText ?? <em className="text-gray-400">No answer</em>}</p>
-                        {a.correct_answer?.text && (
-                          <p className="text-xs text-green-700">Correct: <strong>{a.correct_answer.text}</strong></p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* True/false */}
-                    {a.type === "true_false" && (
-                      <div className="flex gap-3">
-                        {["true", "false"].map((v) => (
-                          <div key={v} className={`flex-1 text-center py-2 rounded-lg border text-sm font-medium ${
-                            a.correct_answer === v || a.correct_answer?.value === v ? "border-green-400 bg-green-50 text-green-700" :
-                            takerText === v ? "border-red-300 bg-red-50 text-red-600" :
-                            "border-gray-100 text-gray-500"
-                          }`}>
-                            {v === "true" ? "True" : "False"}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  <button key={opt.id} type="button" onClick={() => pick(q, opt.id)}
+                    role={q.type === "multiple_select" ? "checkbox" : "radio"} aria-checked={chosen}
+                    className={`w-full flex items-start gap-3 text-left px-4 py-3 rounded-xl border-2 transition ${
+                      right ? "border-green-500 bg-green-50" : wrong ? "border-red-400 bg-red-50" :
+                      chosen ? "border-amber-500 bg-amber-50" : "border-gray-200 hover:border-gray-300 bg-white"}`}>
+                    <span className={`w-7 h-7 shrink-0 flex items-center justify-center text-xs font-bold ${q.type === "multiple_select" ? "rounded-md" : "rounded-full"} ${
+                      right ? "bg-green-500 text-white" : wrong ? "bg-red-500 text-white" : chosen ? "bg-amber-500 text-white" : "bg-gray-100 text-gray-500"}`}>
+                      {right ? "✓" : wrong ? "✗" : LETTERS[i]}
+                    </span>
+                    <RichTextViewer content={opt.content_json} className="flex-1 pt-0.5 text-[15px] text-gray-900" />
+                  </button>
                 );
               })}
             </div>
           )}
-        </div>
-      </div>
-    );
-  }
 
-  // Exam
-  if (!session) return null;
-  const questions = session.questions;
-  const q = questions[current];
-  const totalAnswered = Object.keys(answers).length;
-  const isInfoOnly = ["passage", "divider", "audio_prompt", "video_prompt"].includes(q.type);
-  const isPerQuestion = session.show_correct_answers === "per_question";
-  const feedback = perQuestionFeedback[q.id];
-
-  function renderInput(q: Question) {
-    if (q.type === "true_false") return (
-      <div className="flex gap-4 mt-4">
-        {["true", "false"].map((v) => (
-          <button key={v} onClick={() => handleAnswer(q.id, { selected: v })}
-            className={`flex-1 py-3 rounded-xl border-2 text-sm font-semibold transition ${answers[q.id]?.selected === v ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 hover:border-gray-300"}`}>
-            {v === "true" ? "True" : "False"}
-          </button>
-        ))}
-      </div>
-    );
-
-    if (q.type === "multiple_choice" && Array.isArray(q.options_json)) return (
-      <div className="space-y-2 mt-4">
-        {q.options_json.map((opt: Option) => (
-          <div key={opt.id} role="button" tabIndex={0}
-            onClick={() => handleAnswer(q.id, { selected: opt.id })}
-            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") handleAnswer(q.id, { selected: opt.id }); }}
-            className={`w-full text-left px-4 py-3 rounded-xl border-2 text-sm transition cursor-pointer ${answers[q.id]?.selected === opt.id ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 hover:border-gray-300"}`}>
-            <span className="font-medium mr-2">{opt.id}.</span>
-            <OptionView content_json={opt.content_json} />
-          </div>
-        ))}
-      </div>
-    );
-
-    if (q.type === "multiple_select" && Array.isArray(q.options_json)) {
-      const selected: string[] = answers[q.id]?.selected ?? [];
-      return (
-        <div className="space-y-2 mt-4">
-          {q.options_json.map((opt: Option) => {
-            const checked = selected.includes(opt.id);
-            return (
-              <div key={opt.id} role="button" tabIndex={0}
-                onClick={() => {
-                  const next = checked ? selected.filter((x) => x !== opt.id) : [...selected, opt.id];
-                  handleAnswer(q.id, { selected: next });
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    const next = checked ? selected.filter((x) => x !== opt.id) : [...selected, opt.id];
-                    handleAnswer(q.id, { selected: next });
-                  }
-                }}
-                className={`w-full text-left px-4 py-3 rounded-xl border-2 text-sm transition cursor-pointer ${checked ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 hover:border-gray-300"}`}>
-                <span className="font-medium mr-2">{opt.id}.</span>
-                <OptionView content_json={opt.content_json} />
-              </div>
-            );
-          })}
-        </div>
-      );
-    }
-
-    if (q.type === "short_text") return (
-      <input className="input w-full mt-4" value={answers[q.id]?.text ?? ""} placeholder="Your answer…"
-        onChange={(e) => handleAnswer(q.id, { text: e.target.value })} />
-    );
-
-    if (q.type === "long_text") return (
-      <textarea rows={5} className="input w-full mt-4" value={answers[q.id]?.text ?? ""} placeholder="Your answer…"
-        onChange={(e) => handleAnswer(q.id, { text: e.target.value })} />
-    );
-
-    // passage, divider, audio_prompt, video_prompt — no input
-    return null;
-  }
-
-  return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Image src="/icon-64.png" alt="QuizBuilder" width={24} height={24} />
-          <span className="text-amber-500 font-bold">QuizBuilder</span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-xs text-gray-400">{totalAnswered}/{questions.length} answered</span>
-          {session.expires_at && <Timer expiresAt={session.expires_at} onExpire={handleSubmit} />}
-        </div>
-      </header>
-
-      {/* Progress bar */}
-      <div className="h-1 bg-gray-200">
-        <div className="h-1 bg-amber-500 transition-all" style={{ width: `${((current + 1) / questions.length) * 100}%` }} />
-      </div>
-
-      {/* Question */}
-      <div className="flex-1 flex items-start justify-center p-6">
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 w-full max-w-2xl p-8">
-          {q.block_title && (
-            <p className="text-xs font-semibold text-amber-600 uppercase tracking-wide mb-3">{q.block_title}</p>
-          )}
-
-          {/* Block context — shared content above this question (audio, passage, image, etc.) */}
-          {q.context_json && (
-            <BlockContext context_json={q.context_json} apiBase={apiBase} />
-          )}
-
-          <p className="text-xs text-gray-400 mb-3">
-            Question {current + 1} of {questions.length}
-            {!isInfoOnly && ` · ${q.points} pt${q.points !== 1 ? "s" : ""}`}
-          </p>
-
-          {/* Legacy: audio_prompt question type (backward compat) */}
-          {q.type === "audio_prompt" ? (
-            <div className="flex flex-col items-center py-4">
-              <p className="text-sm text-gray-400 mb-2">Listen carefully, then type the word in the next question.</p>
-              <AudioPromptPlayer
-                mediaRef={q.options_json}
-                promptText={tiptapToText(q.prompt_json)}
-                apiBase={apiBase}
-              />
-            </div>
-          ) : (
-            <RichTextViewer content={q.prompt_json} className="text-base text-gray-900 leading-relaxed" />
-          )}
-
-          {/* Legacy: video_prompt question type (backward compat) */}
-          {q.type === "video_prompt" && (
-            <MediaPlayer mediaRef={q.options_json} apiBase={apiBase} />
-          )}
-
-          {/* Answer input */}
-          {renderInput(q)}
-
-          {/* Per-question feedback */}
-          {isPerQuestion && !isInfoOnly && feedback && (
-            <div className={`mt-4 rounded-xl border-2 p-4 space-y-2 ${
-              feedback.is_correct === true ? "border-green-300 bg-green-50" :
-              feedback.is_correct === false ? "border-red-300 bg-red-50" :
-              "border-amber-200 bg-amber-50"
-            }`}>
-              {feedback.needs_review ? (
-                <p className="text-sm text-amber-700 font-medium">Your answer has been saved and will be reviewed.</p>
-              ) : feedback.is_correct ? (
-                <p className="text-sm text-green-700 font-semibold">Correct ✓</p>
-              ) : (
-                <p className="text-sm text-red-600 font-semibold">Incorrect ✗</p>
-              )}
-              {/* Show correct answer for choice types */}
-              {!feedback.needs_review && Array.isArray(feedback.options_json) && feedback.options_json.length > 0 && (
-                <div className="space-y-1">
-                  {feedback.options_json.map((opt: any) => {
-                    const correctAns = feedback.correct_answer;
-                    const isCorrectOpt = Array.isArray(correctAns)
-                      ? correctAns.includes(opt.id)
-                      : correctAns === opt.id || correctAns?.value === opt.id;
-                    const takerPicked = (() => {
-                      const sel = answers[q.id]?.selected;
-                      return Array.isArray(sel) ? sel.includes(opt.id) : sel === opt.id;
-                    })();
-                    if (!isCorrectOpt && !takerPicked) return null;
-                    return (
-                      <div key={opt.id} className={`px-3 py-1.5 rounded-lg border text-sm flex items-center gap-2 ${
-                        isCorrectOpt ? "border-green-400 bg-white text-green-800" :
-                        "border-red-300 bg-white text-red-700"
-                      }`}>
-                        <span className="font-medium shrink-0">{opt.id}.</span>
-                        <RichTextViewer content={opt.content_json} className="inline" />
-                        {isCorrectOpt && <span className="ml-auto text-xs text-green-600 shrink-0">✓ correct</span>}
-                        {takerPicked && !isCorrectOpt && <span className="ml-auto text-xs text-red-500 shrink-0">✗ your answer</span>}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {/* Short text correct answer */}
-              {!feedback.needs_review && q.type === "short_text" && feedback.correct_answer?.text && !feedback.is_correct && (
-                <p className="text-sm text-green-700">Correct answer: <strong>{feedback.correct_answer.text}</strong></p>
-              )}
+          {q.type === "true_false" && (
+            <div className="grid grid-cols-2 gap-3 mt-5" role="radiogroup">
+              {["true", "false"].map((v) => {
+                const chosen = answers[q.id]?.selected === v;
+                const right = fb && !fb.needs_review && tfWord(fb.correct_answer) === v;
+                return (
+                  <button key={v} type="button" role="radio" aria-checked={chosen} onClick={() => !fb && answer(q.id, { selected: v })}
+                    className={`py-4 rounded-xl border-2 text-base font-semibold transition ${
+                      right ? "border-green-500 bg-green-50 text-green-800" : fb && chosen ? "border-red-400 bg-red-50 text-red-700" :
+                      chosen ? "border-amber-500 bg-amber-50 text-amber-800" : "border-gray-200 hover:border-gray-300 text-gray-700"}`}>
+                    {v === "true" ? "True" : "False"}
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {/* Check Answer button (per_question mode, before feedback shown) */}
-          {isPerQuestion && !isInfoOnly && !feedback && answers[q.id] !== undefined && (
-            <button
-              onClick={() => checkAnswer(q.id, answers[q.id])}
-              className="mt-4 w-full py-2 rounded-xl border-2 border-blue-300 bg-blue-50 text-blue-700 text-sm font-semibold hover:bg-blue-100 transition"
-            >
-              Check Answer
-            </button>
+          {q.type === "short_text" && (
+            <input className="input w-full mt-5 text-base py-2.5" value={answers[q.id]?.text ?? ""} placeholder="Type your answer"
+              disabled={!!fb} onChange={(e) => answer(q.id, { text: e.target.value }, true)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); next(); } }} />
           )}
+          {q.type === "long_text" && (
+            <div className="mt-5">
+              <textarea rows={8} className="input w-full text-base leading-relaxed" value={answers[q.id]?.text ?? ""} placeholder="Write your answer"
+                disabled={!!fb} onChange={(e) => answer(q.id, { text: e.target.value }, true)} />
+              <p className="text-xs text-gray-400 mt-1 text-right">{(answers[q.id]?.text ?? "").trim().split(/\s+/).filter(Boolean).length} words</p>
+            </div>
+          )}
+
+          {/* Feedback after each question */}
+          {perQuestion && needsAnswer(q) && (fb ? (
+            <div className={`mt-4 rounded-xl px-4 py-3 text-sm font-semibold ${fb.needs_review ? "bg-gray-50 text-gray-700" : fb.is_correct ? "bg-green-50 text-green-800" : "bg-red-50 text-red-700"}`}>
+              {fb.needs_review ? "Saved — your teacher will grade this one." : fb.is_correct ? "✓ Correct!" : "✗ Not quite."}
+              {!fb.needs_review && !fb.is_correct && q.type === "short_text" && fb.correct_answer?.text && (
+                <span className="font-normal"> The answer is <strong>{fb.correct_answer.text}</strong>.</span>
+              )}
+            </div>
+          ) : isAnswered(q, answers[q.id]) && (
+            <button onClick={() => check(q)} className="mt-4 btn-outline">Check my answer</button>
+          ))}
         </div>
-      </div>
+
+        {error && <p className="mt-4 text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
+      </main>
 
       {/* Navigation */}
-      <div className="bg-white border-t border-gray-200 px-6 py-4 flex items-center justify-between">
-        <button onClick={() => setCurrent(Math.max(0, current - 1))} disabled={current === 0}
-          className="btn-ghost disabled:opacity-30">← Previous</button>
-
-        {error && <p className="text-sm text-red-600">{error}</p>}
-
-        {current < questions.length - 1 ? (
-          <button onClick={() => setCurrent(current + 1)} className="btn-primary">Next →</button>
-        ) : (
-          <button onClick={handleSubmit} disabled={loading} className="btn-primary bg-green-600 hover:bg-green-700">
-            {loading ? "Submitting…" : "Submit Test"}
+      <nav className="bg-white border-t border-gray-200 sticky bottom-0">
+        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+          <button onClick={() => setCurrent(Math.max(0, current - 1))} disabled={current === 0} className="btn-outline">← Back</button>
+          {questions.length <= 40 ? (
+            <div className="hidden sm:flex flex-wrap justify-center gap-1 max-w-md">
+              {questions.map((x, i) => (
+                <button key={x.id} onClick={() => setCurrent(i)} aria-label={`Go to question ${i + 1}`}
+                  className={`w-2.5 h-2.5 rounded-full transition ${i === current ? "ring-2 ring-amber-500 ring-offset-1" : ""} ${
+                    !needsAnswer(x) ? "bg-gray-200" : isAnswered(x, answers[x.id]) ? "bg-amber-500" : "bg-gray-300"}`} />
+              ))}
+            </div>
+          ) : <span className="text-xs text-gray-400">{current + 1} / {questions.length}</span>}
+          <button onClick={next} className="btn-primary px-5">
+            {current < questions.length - 1 ? "Next →" : "Review & submit"}
           </button>
+        </div>
+        <p className="hidden sm:block text-center text-[11px] text-gray-400 pb-2 -mt-1">
+          Keys: {CHOICE.includes(q.type) ? "A–D or 1–4 to choose · " : q.type === "true_false" ? "T / F to choose · " : ""}Enter or → next · ← back
+        </p>
+      </nav>
+    </div>
+  );
+}
+
+// ── Result ────────────────────────────────────────────────────────────────────
+
+function ResultScreen({ result, notice }: { result: Result; notice: string }) {
+  const review = result.show_correct_answers !== "never" && result.answers.some((a) => a.options_json || a.correct_answer);
+  const graded = result.answers.filter((a) => !a.needs_review && typeInfo(a.type).answerable);
+  const correct = graded.filter((a) => a.is_correct).length;
+  const waiting = result.answers.filter((a) => a.needs_review).length;
+  const pct = result.score_pct;
+
+  return (
+    <div className="min-h-screen bg-gray-50 py-10 px-4">
+      <div className="max-w-2xl mx-auto space-y-6">
+        <div className="flex justify-center"><Brand /></div>
+        {notice && <p className="text-sm text-center text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">{notice}</p>}
+
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 text-center">
+          <p className="text-sm font-semibold text-green-700">✓ Submitted</p>
+          {result.show_score && pct !== null ? (
+            <>
+              <div className="relative w-40 h-40 mx-auto my-4">
+                <svg viewBox="0 0 36 36" className="w-40 h-40 -rotate-90">
+                  <circle cx="18" cy="18" r="15.9" fill="none" stroke="#f3f4f6" strokeWidth="3" />
+                  <circle cx="18" cy="18" r="15.9" fill="none" stroke={result.passed === false ? "#ef4444" : "#f59e0b"} strokeWidth="3"
+                    strokeDasharray={`${pct} 100`} strokeLinecap="round" />
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-4xl font-black text-gray-900">{pct}%</span>
+              </div>
+              {review && graded.length > 0 && <p className="text-gray-600">{correct} of {graded.length} right</p>}
+              {result.passed !== null && (
+                <p className={`mt-2 inline-block px-3 py-1 rounded-full text-sm font-bold ${result.passed ? "bg-green-100 text-green-800" : "bg-red-100 text-red-700"}`}>
+                  {result.passed ? "Passed" : "Not passed this time"}
+                </p>
+              )}
+            </>
+          ) : (
+            <p className="text-xl font-bold text-gray-900 mt-2">Thanks — your answers are in.</p>
+          )}
+          {waiting > 0 && (
+            <p className="text-sm text-gray-500 mt-3">Your teacher still has to grade {plural(waiting, "answer")}.{result.show_score ? " Your final score will be ready after that." : ""}</p>
+          )}
+          {!result.show_score && !waiting && <p className="text-sm text-gray-500 mt-2">Your teacher will share the results.</p>}
+        </div>
+
+        {review && (
+          <div className="space-y-3">
+            <h2 className="text-sm font-bold text-gray-500 uppercase tracking-wide px-1">Your answers</h2>
+            {result.answers.filter((a) => typeInfo(a.type).answerable).map((a, i) => {
+              const sel = a.value?.selected;
+              const picked = (id: string) => Array.isArray(sel) ? sel.map(String).includes(String(id)) : String(sel) === String(id);
+              const isRight = (id: string) => Array.isArray(a.correct_answer) ? a.correct_answer.map(String).includes(String(id)) : String(a.correct_answer?.value ?? a.correct_answer) === String(id);
+              return (
+                <div key={a.question_id} className={`bg-white rounded-xl border p-5 space-y-3 ${a.is_correct === true ? "border-green-200" : a.is_correct === false ? "border-red-200" : "border-gray-200"}`}>
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-xs font-semibold text-gray-400">Question {i + 1}</span>
+                    {a.is_correct === true && <span className="text-xs font-bold text-green-700">✓ Right</span>}
+                    {a.is_correct === false && <span className="text-xs font-bold text-red-600">✗ Wrong</span>}
+                    {a.needs_review && <span className="text-xs font-bold text-gray-500">Waiting for your teacher</span>}
+                  </div>
+                  <RichTextViewer content={a.prompt_json} className="text-[15px] text-gray-900" />
+                  {Array.isArray(a.options_json) && a.type !== "true_false" && (
+                    <div className="space-y-1.5">
+                      {a.options_json.map((o: any, j: number) => {
+                        const right = a.correct_answer != null && isRight(o.id);
+                        const mine = picked(o.id);
+                        return (
+                          <div key={o.id} className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm ${right ? "border-green-300 bg-green-50" : mine ? "border-red-300 bg-red-50" : "border-gray-100 text-gray-500"}`}>
+                            <span className="w-5 text-xs font-bold text-gray-400">{LETTERS[j]}</span>
+                            <RichTextViewer content={o.content_json} className="flex-1" />
+                            {mine && <span className={`text-xs font-semibold ${right ? "text-green-700" : "text-red-600"}`}>your answer</span>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {a.type === "true_false" && (
+                    <p className="text-sm text-gray-700">You said <strong>{sel === "true" ? "True" : sel === "false" ? "False" : "nothing"}</strong>
+                      {a.correct_answer != null && a.is_correct === false && <> — the answer is <strong className="text-green-700">{tfWord(a.correct_answer) === "false" ? "False" : "True"}</strong></>}.</p>
+                  )}
+                  {(a.type === "short_text" || a.type === "long_text") && (
+                    <div className="text-sm space-y-1">
+                      <p className="bg-gray-50 rounded-lg px-3 py-2 text-gray-800 whitespace-pre-wrap">{a.value?.text || <em className="text-gray-400">No answer</em>}</p>
+                      {a.correct_answer?.text && a.is_correct === false && <p className="text-green-700">Answer: <strong>{a.correct_answer.text}</strong></p>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
+
+        <p className="text-center text-xs text-gray-400">
+          You can close this page. <Link href="/join" className="underline hover:text-gray-600">Take another test</Link>
+        </p>
       </div>
     </div>
   );

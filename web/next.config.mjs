@@ -8,7 +8,8 @@ const nextConfig = {
     return [
       {
         source: "/api/v1/:path*",
-        destination: "http://api:8000/api/v1/:path*",
+        // API_INTERNAL_URL lets a local dev server point elsewhere (default: the compose service).
+        destination: `${process.env.API_INTERNAL_URL || "http://api:8000"}/api/v1/:path*`,
       },
     ];
   },

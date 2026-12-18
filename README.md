@@ -78,7 +78,8 @@ Students open that URL in their browser — no installation needed on their devi
 
 ## Documentation
 
-Full documentation is in [`docs/`](docs/) — start with the [overview](docs/overview.md):
+Full documentation is in [`docs/`](docs/) — start with the [overview](docs/overview.md).
+Teachers: the [teacher guide](docs/teacher-guide.md) walks through making, sharing and grading a test.
 
 - [Getting started](docs/getting-started.md) — install, configuration, first run
 - [Question types](docs/question-types.md) · [Scoring](docs/scoring.md) · [Data model](docs/data-model.md)

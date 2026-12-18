@@ -96,14 +96,35 @@ def _score_multiple_select(question: Question, value: dict, scoring: str = "all_
     return 0, False
 
 
+def _tf_word(question: Question, raw) -> str:
+    """Normalise a true/false value to "true" / "false".
+
+    Takers always send "true"/"false", but older questions stored option ids
+    ("A"/"B") as the correct answer. Resolve an option id through its option
+    text so both spellings compare equal."""
+    v = str(raw or "").strip().lower()
+    if v in ("true", "false"):
+        return v
+    for opt in question.options_json if isinstance(question.options_json, list) else []:
+        if str(opt.get("id", "")).lower() == v:
+            text = ""
+            try:
+                text = opt["content_json"]["content"][0]["content"][0]["text"]
+            except (KeyError, IndexError, TypeError):
+                pass
+            t = text.strip().lower()
+            if t in ("true", "false"):
+                return t
+    return {"a": "true", "b": "false", "t": "true", "f": "false"}.get(v, v)
+
+
 def _score_true_false(question: Question, value: dict) -> tuple[int, bool]:
     """Case-insensitive string comparison of selected vs correct value."""
-    selected = str(value.get("selected", "")).lower()
+    selected = _tf_word(question, value.get("selected", ""))
     correct_raw = question.correct_answer
     if isinstance(correct_raw, dict):
-        correct = str(correct_raw.get("value", "")).lower()
-    else:
-        correct = str(correct_raw or "").lower()
-    if selected == correct:
+        correct_raw = correct_raw.get("value", "")
+    correct = _tf_word(question, correct_raw)
+    if selected and selected == correct:
         return question.points, False
     return 0, False

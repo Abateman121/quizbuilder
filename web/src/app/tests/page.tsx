@@ -1,394 +1,61 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import QRCode from "qrcode";
+import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import RichTextViewer, { tiptapToText } from "@/components/RichTextViewer";
 import { useToast } from "@/components/Toast";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { XIcon, UploadIcon, SkeletonCard } from "@/components/ui";
+import { UploadIcon, SkeletonCard, XIcon } from "@/components/ui";
+import TestPreview from "@/components/TestPreview";
+import { ShareDialog } from "@/components/ShareDialog";
+import { ShortcutSheet, isTyping } from "@/components/Shortcuts";
+import { plural, timeAgo } from "@/lib/questionTypes";
 
 type Test = {
-  id: string; title: string; mode: string; access: string;
+  id: string; title: string; description: string | null; access: string;
   published_at: string | null; link_token: string | null;
-  draw_count: number | null; practice_enabled: boolean;
+  draw_count: number | null; practice_enabled: boolean; time_limit_minutes: number | null;
   blocks: { questions: any[] }[];
+  submitted_count: number; in_progress_count: number; awaiting_review_count: number;
+  avg_score_pct: number | null; last_submitted_at: string | null;
 };
 
-type PreviewQuestion = {
-  id: string; type: string; prompt_json: any;
-  options_json: any; correct_answer: any; explanation_json: any; points: number;
-};
-type PreviewBlock = { title: string | null; order: number; context_json: any; questions: PreviewQuestion[] };
-type PreviewData = { id: string; title: string; blocks: PreviewBlock[] };
+type Filter = "all" | "published" | "draft";
 
 function questionCount(test: Test) {
   return test.blocks.reduce((n, b) => n + b.questions.length, 0);
 }
 
-function modeLabel(mode: string) {
-  return mode === "async" ? "Self-paced" : mode === "sync" ? "Scheduled" : mode;
-}
-
 function accessLabel(access: string) {
-  return access === "open" ? "Open link" : access === "registered" ? "Registered" : access === "code" ? "Code" : access;
+  return access === "open" ? "Anyone with the link" : access === "registered" ? "Signed-in users" : access === "code" ? "Access code" : access;
 }
 
-// ── Preview modal ─────────────────────────────────────────────────────────────
-
-function PreviewModal({ testId, onClose }: { testId: string; onClose: () => void }) {
-  const [data, setData] = useState<PreviewData | null>(null);
-  const [current, setCurrent] = useState(0);
-
-  useEffect(() => {
-    api.get(`/tests/${testId}/preview`).then((r) => setData(r.data));
-  }, [testId]);
-
-  if (!data) return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl p-8 text-gray-400 text-sm">Loading preview…</div>
-    </div>
-  );
-
-  const allQuestions: { block: PreviewBlock; q: PreviewQuestion }[] = [];
-  for (const block of data.blocks) {
-    for (const q of block.questions) allQuestions.push({ block, q });
-  }
-
-  if (allQuestions.length === 0) return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-2xl p-8 space-y-4">
-        <p className="text-gray-500 text-sm">This test has no questions yet.</p>
-        <button onClick={onClose} className="btn-primary">Close</button>
-      </div>
-    </div>
-  );
-
-  const { block, q } = allQuestions[current];
-  const isInfoOnly = ["passage", "divider", "audio_prompt", "video_prompt"].includes(q.type);
-
-  return (
-    <div className="fixed inset-0 bg-black/50 flex flex-col z-50">
-      <div className="bg-white border-b border-gray-200 px-6 py-3 flex items-center justify-between shrink-0">
-        <div>
-          <span className="font-bold text-amber-500">Preview: </span>
-          <span className="font-semibold text-gray-800">{data.title}</span>
-        </div>
-        <div className="flex items-center gap-4">
-          <span className="text-xs bg-amber-100 text-amber-700 px-2 py-0.5 rounded font-medium">ADMIN PREVIEW</span>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100">
-            <XIcon className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
-
-      <div className="h-1 bg-gray-200 shrink-0">
-        <div className="h-1 bg-amber-500 transition-all" style={{ width: `${((current + 1) / allQuestions.length) * 100}%` }} />
-      </div>
-
-      <div className="flex-1 overflow-y-auto flex items-start justify-center p-6">
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 w-full max-w-2xl p-8">
-          {block.title && (
-            <p className="text-xs font-semibold text-amber-600 uppercase tracking-wide mb-3">{block.title}</p>
-          )}
-          {block.context_json && (
-            <div className="mb-4 p-3 bg-blue-50 rounded-xl border border-blue-100 text-sm text-blue-700">
-              <p className="text-xs font-semibold text-blue-500 uppercase tracking-wide mb-1">Block context</p>
-              <RichTextViewer content={block.context_json} className="text-sm text-blue-900" />
-            </div>
-          )}
-          <p className="text-xs text-gray-400 mb-3">
-            Question {current + 1} of {allQuestions.length}
-            {!isInfoOnly && ` · ${q.points} pt${q.points !== 1 ? "s" : ""}`}
-            <span className="ml-2 bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">{q.type}</span>
-          </p>
-          <RichTextViewer content={q.prompt_json} className="text-base text-gray-900 leading-relaxed" />
-          {q.type === "audio_prompt" && (
-            <div className="mt-4 p-3 bg-blue-50 rounded-xl text-sm text-blue-600 border border-blue-200">
-              🔊 Audio prompt — word will be spoken aloud to taker
-              {q.options_json?.media_file_id && <span className="ml-2 text-green-600">(audio file attached)</span>}
-              <div className="mt-1 font-semibold text-blue-800">Word: {tiptapToText(q.prompt_json)}</div>
-            </div>
-          )}
-          {Array.isArray(q.options_json) && q.options_json.length > 0 && (
-            <div className="space-y-2 mt-4">
-              {q.options_json.map((opt: any) => {
-                const isCorrect = q.correct_answer === opt.id ||
-                  (Array.isArray(q.correct_answer) && q.correct_answer.includes(opt.id));
-                return (
-                  <div key={opt.id} className={`px-4 py-3 rounded-xl border-2 text-sm ${isCorrect ? "border-green-400 bg-green-50 text-green-800" : "border-gray-200 text-gray-700"}`}>
-                    <span className="font-medium mr-2">{opt.id}.</span>
-                    <RichTextViewer content={opt.content_json} className="inline" />
-                    {isCorrect && <span className="ml-2 text-green-600 text-xs font-semibold">✓ correct</span>}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          {q.type === "short_text" && (
-            <div className="mt-4">
-              <div className="input w-full text-gray-400 bg-gray-50 border-dashed">Taker types answer here…</div>
-              {q.correct_answer?.text && <p className="text-xs text-green-600 mt-1">✓ Auto-scored: <strong>{q.correct_answer.text}</strong></p>}
-            </div>
-          )}
-          {q.type === "long_text" && (
-            <div className="mt-4 input w-full h-20 text-gray-400 bg-gray-50 border-dashed flex items-start pt-2">Taker types answer here…</div>
-          )}
-          {q.type === "true_false" && (
-            <div className="flex gap-4 mt-4">
-              {["true", "false"].map((v) => (
-                <div key={v} className={`flex-1 py-3 rounded-xl border-2 text-sm font-semibold text-center ${String(q.correct_answer?.value ?? q.correct_answer) === v ? "border-green-400 bg-green-50 text-green-700" : "border-gray-200 text-gray-500"}`}>
-                  {v === "true" ? "True" : "False"}
-                  {String(q.correct_answer?.value ?? q.correct_answer) === v && <span className="ml-1 text-xs">✓</span>}
-                </div>
-              ))}
-            </div>
-          )}
-          {q.explanation_json && (
-            <div className="mt-5 p-3 bg-amber-50 rounded-xl border border-amber-200">
-              <p className="text-xs font-semibold text-amber-700 mb-1">Explanation</p>
-              <RichTextViewer content={q.explanation_json} className="text-sm text-amber-900" />
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="bg-white border-t border-gray-200 px-6 py-4 flex items-center justify-between shrink-0">
-        <button onClick={() => setCurrent(Math.max(0, current - 1))} disabled={current === 0} className="btn-ghost disabled:opacity-30">← Previous</button>
-        <span className="text-sm text-gray-400">{current + 1} / {allQuestions.length}</span>
-        {current < allQuestions.length - 1
-          ? <button onClick={() => setCurrent(current + 1)} className="btn-primary">Next →</button>
-          : <button onClick={onClose} className="btn-primary bg-gray-600 hover:bg-gray-700">Close Preview</button>}
-      </div>
-    </div>
-  );
+function slug(title: string) {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30);
 }
 
-// ── QR Modal ──────────────────────────────────────────────────────────────────
-
-function QrModal({ url, title, subtitle, onClose }: { url: string; title: string; subtitle?: string; onClose: () => void }) {
-  const [dataUrl, setDataUrl] = useState("");
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    QRCode.toDataURL(url, { width: 280, margin: 2, color: { dark: "#111827", light: "#ffffff" } }).then(setDataUrl);
-  }, [url]);
-  function copyUrl() { navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); }
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl p-6 shadow-xl max-w-xs w-full text-center" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
-          <p className="text-sm font-semibold text-gray-700">{title}</p>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100"><XIcon /></button>
-        </div>
-        {subtitle && <p className="text-xs text-gray-400 mb-3">{subtitle}</p>}
-        {dataUrl
-          // eslint-disable-next-line @next/next/no-img-element
-          ? <img src={dataUrl} alt="QR code" className="mx-auto rounded-lg" />
-          : <div className="w-[280px] h-[280px] mx-auto bg-gray-100 rounded-lg animate-pulse" />}
-        <button onClick={copyUrl} className={`mt-3 w-full text-xs py-2 rounded-lg font-medium transition ${copied ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
-          {copied ? "✓ Copied!" : "Copy link"}
-        </button>
-        <p className="text-xs text-gray-300 mt-2 break-all font-mono leading-relaxed">{url}</p>
-      </div>
-    </div>
-  );
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
 }
 
-// ── Access Codes Modal ──────────────────────────────────────────────────────────
+// ── Menus ─────────────────────────────────────────────────────────────────────
 
-type AccessCode = {
-  id: string; code: string; max_uses: number | null;
-  use_count: number; remaining: number | null; revoked: boolean; created_at: string;
-};
-
-function AccessCodesModal({ test, onClose }: { test: Test; onClose: () => void }) {
-  const toast = useToast();
-  const [codes, setCodes] = useState<AccessCode[] | null>(null);
-  const [count, setCount] = useState(1);
-  const [maxUses, setMaxUses] = useState("1");
-  const [prefix, setPrefix] = useState("");
-  const [generating, setGenerating] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  async function load() {
-    try { setCodes((await api.get(`/tests/${test.id}/access-codes`)).data); }
-    catch { toast("Could not load access codes", "error"); }
-  }
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function generate() {
-    setGenerating(true);
-    try {
-      const body = {
-        count,
-        prefix: prefix.trim() || null,
-        max_uses: maxUses.trim() === "" ? null : Math.max(1, parseInt(maxUses, 10) || 1),
-      };
-      await api.post(`/tests/${test.id}/access-codes`, body);
-      toast(`Generated ${count} code${count === 1 ? "" : "s"}`);
-      await load();
-    } catch (e: any) {
-      toast(e?.response?.data?.detail ?? "Generation failed", "error");
-    } finally { setGenerating(false); }
-  }
-
-  async function revoke(id: string) {
-    try { await api.delete(`/tests/${test.id}/access-codes/${id}`); await load(); }
-    catch (e: any) { toast(e?.response?.data?.detail ?? "Revoke failed", "error"); }
-  }
-
-  function copyAll() {
-    const active = (codes ?? []).filter((c) => !c.revoked).map((c) => c.code).join("\n");
-    if (!active) return;
-    navigator.clipboard.writeText(active);
-    setCopied(true); setTimeout(() => setCopied(false), 2000);
-  }
-
-  const activeCount = (codes ?? []).filter((c) => !c.revoked).length;
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between p-5 border-b border-gray-100">
-          <div>
-            <h2 className="text-lg font-bold text-gray-900">Access codes</h2>
-            <p className="text-xs text-gray-400">{test.title}</p>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100"><XIcon /></button>
-        </div>
-
-        {/* Generator */}
-        <div className="p-5 border-b border-gray-100 space-y-3">
-          <div className="flex gap-3 flex-wrap items-end">
-            <label className="text-xs text-gray-500">
-              How many
-              <input type="number" min={1} max={500} value={count}
-                onChange={(e) => setCount(Math.max(1, Math.min(500, parseInt(e.target.value, 10) || 1)))}
-                className="input w-24 mt-1 block" />
-            </label>
-            <label className="text-xs text-gray-500">
-              Uses per code
-              <input type="number" min={1} value={maxUses} placeholder="∞"
-                onChange={(e) => setMaxUses(e.target.value)}
-                className="input w-28 mt-1 block" />
-            </label>
-            <label className="text-xs text-gray-500">
-              Prefix (optional)
-              <input type="text" value={prefix} maxLength={16}
-                onChange={(e) => setPrefix(e.target.value)}
-                placeholder="CLASS-" className="input w-32 mt-1 block uppercase" />
-            </label>
-          </div>
-          <p className="text-xs text-gray-400">Leave “Uses per code” blank for unlimited.</p>
-          <button onClick={generate} disabled={generating} className="btn-primary">
-            {generating ? "Generating…" : "Generate codes"}
-          </button>
-        </div>
-
-        {/* List */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-2">
-          {codes === null ? (
-            <p className="text-sm text-gray-400">Loading…</p>
-          ) : codes.length === 0 ? (
-            <p className="text-sm text-gray-400">No codes yet. Generate some above.</p>
-          ) : (
-            <>
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-gray-400">{activeCount} active · {codes.length} total</span>
-                <button onClick={copyAll}
-                  className={`text-xs px-3 py-1 rounded-lg font-medium transition ${copied ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
-                  {copied ? "✓ Copied!" : "Copy active codes"}
-                </button>
-              </div>
-              {codes.map((c) => (
-                <div key={c.id} className={`flex items-center justify-between rounded-lg border px-3 py-2 ${c.revoked ? "border-gray-100 bg-gray-50 opacity-60" : "border-gray-200"}`}>
-                  <span className={`font-mono text-sm tracking-widest ${c.revoked ? "line-through text-gray-400" : "text-gray-800 select-all"}`}>{c.code}</span>
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs text-gray-400">
-                      {c.max_uses === null ? `${c.use_count} uses` : `${c.use_count}/${c.max_uses} used`}
-                    </span>
-                    {c.revoked
-                      ? <span className="text-xs text-gray-400">revoked</span>
-                      : <button onClick={() => revoke(c.id)} className="text-xs text-red-600 hover:underline">Revoke</button>}
-                  </div>
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Share Panel ───────────────────────────────────────────────────────────────
-
-const LS_BASE_URL_KEY = "qb_base_url";
-
-function SharePanel({ token }: { token: string }) {
-  const [baseUrl, setBaseUrl] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [showQr, setShowQr] = useState(false);
-
-  useEffect(() => { setBaseUrl(localStorage.getItem(LS_BASE_URL_KEY) || window.location.origin); }, []);
-
-  const fullUrl = `${baseUrl.replace(/\/$/, "")}/take/${token}`;
-  const joinUrl = `${baseUrl.replace(/\/$/, "")}/join`;
-
-  function copyLink() { navigator.clipboard.writeText(fullUrl); setCopied(true); setTimeout(() => setCopied(false), 2000); }
-
-  return (
-    <div className="mt-2 pt-3 border-t border-gray-100 space-y-2">
-      <div className="flex items-center gap-3 flex-wrap">
-        <span className="text-xs text-gray-400 shrink-0">Code:</span>
-        <span className="font-mono text-xl font-bold tracking-widest text-amber-600 select-all">{token}</span>
-        <span className="text-xs text-gray-400">— takers go to <span className="font-mono text-gray-600">{joinUrl}</span></span>
-      </div>
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-xs font-mono text-indigo-600 break-all">{fullUrl}</span>
-      </div>
-      <div className="flex gap-2 pt-1">
-        <button onClick={copyLink}
-          className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-colors ${copied ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}>
-          {copied ? "✓ Copied!" : "Copy link"}
-        </button>
-        <button onClick={() => setShowQr(true)} className="text-xs px-3 py-1.5 rounded-lg font-medium bg-gray-100 text-gray-600 hover:bg-gray-200">
-          QR Code
-        </button>
-      </div>
-      {showQr && <QrModal url={fullUrl} title="Scan to open the test" onClose={() => setShowQr(false)} />}
-    </div>
-  );
-}
-
-// ── Actions dropdown ──────────────────────────────────────────────────────────
-
-function ActionsMenu({ children }: { children: React.ReactNode }) {
+function Menu({ button, children, width = "w-56" }: { button: (open: boolean) => React.ReactNode; children: React.ReactNode; width?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
+    function handle(e: MouseEvent) { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); }
+    document.addEventListener("mousedown", handle);
+    return () => document.removeEventListener("mousedown", handle);
   }, []);
-
   return (
     <div className="relative" ref={ref}>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
-        aria-label="More actions"
-      >
-        <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-          <circle cx="10" cy="4" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="10" cy="16" r="1.5" />
-        </svg>
-      </button>
+      <div onClick={() => setOpen((o) => !o)}>{button(open)}</div>
       {open && (
-        <div className="absolute right-0 top-9 z-20 w-52 bg-white border border-gray-200 rounded-xl shadow-lg py-1" onClick={() => setOpen(false)}>
+        <div className={`absolute right-0 top-10 z-20 ${width} bg-white border border-gray-200 rounded-xl shadow-lg py-1`} onClick={() => setOpen(false)}>
           {children}
         </div>
       )}
@@ -396,292 +63,429 @@ function ActionsMenu({ children }: { children: React.ReactNode }) {
   );
 }
 
-function MenuItem({ onClick, href, target, label, danger, disabled }: {
+function MenuItem({ onClick, href, target, label, hint, danger, disabled }: {
   onClick?: () => void; href?: string; target?: string;
-  label: string; danger?: boolean; disabled?: boolean;
+  label: string; hint?: string; danger?: boolean; disabled?: boolean;
 }) {
-  const cls = `flex w-full items-center px-4 py-2 text-sm transition-colors ${
-    danger ? "text-red-600 hover:bg-red-50" :
-    disabled ? "text-gray-300 cursor-not-allowed" :
-    "text-gray-700 hover:bg-gray-50"
+  const cls = `flex w-full items-center justify-between gap-3 px-4 py-2 text-sm text-left transition-colors ${
+    danger ? "text-red-600 hover:bg-red-50" : disabled ? "text-gray-300 cursor-not-allowed" : "text-gray-700 hover:bg-gray-50"
   }`;
-  if (href) return <a href={href} target={target} rel="noopener noreferrer" className={cls}>{label}</a>;
-  return <button onClick={disabled ? undefined : onClick} className={cls} disabled={disabled}>{label}</button>;
+  const body = <><span>{label}</span>{hint && <span className="text-xs text-gray-400">{hint}</span>}</>;
+  if (href) return <a href={href} target={target} rel="noopener noreferrer" className={cls}>{body}</a>;
+  return <button onClick={disabled ? undefined : onClick} className={cls} disabled={disabled}>{body}</button>;
 }
 
-// ── Main page ─────────────────────────────────────────────────────────────────
+function DotsButton() {
+  return (
+    <button className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors" aria-label="More actions">
+      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+        <circle cx="10" cy="4" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="10" cy="16" r="1.5" />
+      </svg>
+    </button>
+  );
+}
+
+// ── Live game launcher ────────────────────────────────────────────────────────
+
+function LiveDialog({ test, onClose }: { test: Test; onClose: () => void }) {
+  const toast = useToast();
+  const [seconds, setSeconds] = useState(20);
+  const [busy, setBusy] = useState(false);
+  async function launch() {
+    setBusy(true);
+    // Open the tab synchronously so the popup blocker allows it, then point it at the game.
+    const tab = window.open("about:blank", "_blank");
+    try {
+      const res = await api.post("/live/games", { test_id: test.id, time_limit_seconds: seconds });
+      const url = `/live/${res.data.game_id}/host`;
+      if (tab) tab.location.href = url; else window.location.href = url;
+      onClose();
+    } catch (e: any) {
+      tab?.close();
+      toast(e?.response?.data?.detail ?? "Could not start the live game", "error");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-gray-900">Play live in class</h2>
+            <p className="text-sm text-gray-500">{test.title}</p>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100" aria-label="Close"><XIcon /></button>
+        </div>
+        <p className="text-sm text-gray-600">
+          You show the questions on the big screen; students answer on their phones and race for points.
+          Only multiple-choice and true/false questions are played.
+        </p>
+        <div>
+          <p className="label">Time per question</p>
+          <div className="grid grid-cols-4 gap-2">
+            {[10, 20, 30, 60].map((s) => (
+              <button key={s} onClick={() => setSeconds(s)}
+                className={`py-2 rounded-lg border-2 text-sm font-semibold transition ${seconds === s ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 text-gray-600 hover:border-gray-300"}`}>
+                {s} s
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex justify-end gap-3">
+          <button onClick={onClose} className="btn-ghost">Cancel</button>
+          <button onClick={launch} disabled={busy} className="btn-primary">{busy ? "Starting…" : "Open the lobby"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Row ───────────────────────────────────────────────────────────────────────
+
+function TestRow({ t, onPublish, onShare, onPreview, onLive, onClone, onExport, onAppBundle, onDelete, busy }: {
+  t: Test; busy: boolean;
+  onPublish: () => void; onShare: () => void; onPreview: () => void; onLive: () => void;
+  onClone: () => void; onExport: () => void; onAppBundle: () => void; onDelete: () => void;
+}) {
+  const qCount = questionCount(t);
+  const published = !!t.published_at;
+
+  return (
+    <div className="card flex items-center gap-4 hover:border-gray-300 transition-colors">
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Link href={`/tests/${t.id}`} className="font-semibold text-gray-900 hover:text-amber-600 truncate">{t.title}</Link>
+          {published
+            ? <span className="text-[11px] bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-semibold">Published</span>
+            : <span className="text-[11px] bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-semibold">Draft</span>}
+          {published && t.link_token && (
+            <button onClick={onShare} title="Share this test" className="font-mono text-xs font-bold tracking-wider text-amber-600 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md">
+              {t.link_token}
+            </button>
+          )}
+          {t.practice_enabled && <span className="text-[11px] bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full font-medium">📱 Practice app</span>}
+        </div>
+        <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5 flex-wrap">
+          <span>
+            {t.draw_count
+              ? `${t.draw_count} random section${t.draw_count === 1 ? "" : "s"} from ${plural(t.blocks.length, "section")}`
+              : plural(qCount, "question")}
+          </span>
+          <span>·</span><span>{accessLabel(t.access)}</span>
+          {t.time_limit_minutes ? <><span>·</span><span>{t.time_limit_minutes} min</span></> : null}
+        </p>
+        {(t.submitted_count > 0 || t.in_progress_count > 0 || t.awaiting_review_count > 0) && (
+          <p className="text-xs mt-1.5 flex items-center gap-3 flex-wrap">
+            {t.submitted_count > 0 && (
+              <Link href={`/results?test_id=${t.id}`} className="text-gray-600 hover:text-gray-900">
+                <strong className="font-semibold">{t.submitted_count}</strong> submitted
+                {t.avg_score_pct !== null && <> · avg <strong className="font-semibold">{t.avg_score_pct}%</strong></>}
+                {t.last_submitted_at && <span className="text-gray-400"> · last {timeAgo(t.last_submitted_at)}</span>}
+              </Link>
+            )}
+            {t.in_progress_count > 0 && (
+              <span className="text-blue-600 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />{t.in_progress_count} taking it now
+              </span>
+            )}
+            {t.awaiting_review_count > 0 && (
+              <Link href={`/results?test_id=${t.id}&grade=1`} className="text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-full font-semibold">
+                ✎ {t.awaiting_review_count} to grade
+              </Link>
+            )}
+          </p>
+        )}
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0">
+        {/* One main action per state: empty → add questions, draft → publish, published → share */}
+        {qCount === 0 ? (
+          <Link href={`/tests/${t.id}`} className="btn-primary">Add questions</Link>
+        ) : !published ? (
+          <>
+            <Link href={`/tests/${t.id}`} className="btn-outline">Edit</Link>
+            <button onClick={onPublish} disabled={busy} className="btn-primary">{busy ? "Publishing…" : "Publish"}</button>
+          </>
+        ) : (
+          <>
+            <Link href={`/tests/${t.id}`} className="btn-outline">Edit</Link>
+            <Link href={`/results?test_id=${t.id}`} className="btn-outline">Results</Link>
+            <button onClick={onShare} className="btn-primary">Share</button>
+          </>
+        )}
+        <Menu button={() => <DotsButton />}>
+          <MenuItem onClick={onPreview} label="Preview" hint="see it as a student" />
+          {published && <MenuItem onClick={onLive} label="Play live in class" />}
+          {published && t.link_token && <MenuItem href={`/take/${t.link_token}`} target="_blank" label="Open the student page" />}
+          {!published && qCount > 0 && <MenuItem href={`/results?test_id=${t.id}`} label="Results" />}
+          <div className="border-t border-gray-100 my-1" />
+          <MenuItem onClick={onClone} label="Duplicate" />
+          <MenuItem onClick={onExport} label="Download a backup" hint=".json / .zip" />
+          {t.practice_enabled && <MenuItem onClick={onAppBundle} label="Download for the app" />}
+          <div className="border-t border-gray-100 my-1" />
+          <MenuItem onClick={onDelete} label="Delete" danger />
+        </Menu>
+      </div>
+    </div>
+  );
+}
+
+// ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function TestsPage() {
   const toast = useToast();
+  const router = useRouter();
   const [tests, setTests] = useState<Test[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState("");
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [practiceQrId, setPracticeQrId] = useState<string | null>(null);
-  const [cloningId, setCloningId] = useState<string | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<Test | null>(null);
-  const [codesTest, setCodesTest] = useState<Test | null>(null);
-  const [launchingLive, setLaunchingLive] = useState<string | null>(null);
-  const [baseUrl, setBaseUrl] = useState("");
-  useEffect(() => { setBaseUrl(localStorage.getItem("qb_base_url") || window.location.origin); }, []);
+  const [shareTest, setShareTest] = useState<Test | null>(null);
+  const [liveTest, setLiveTest] = useState<Test | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const csvInputRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
 
-  async function load() {
-    setLoading(true);
-    try { setTests((await api.get("/tests")).data); }
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    try { setTests((await api.get("/tests")).data); setLoadError(""); }
+    catch { setLoadError("Could not load your tests. Check that the server is running, then try again."); }
     finally { setLoading(false); }
-  }
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
-  async function handlePublish(id: string) {
-    try { await api.post(`/tests/${id}/publish`); toast("Test published"); load(); }
-    catch (e: any) { toast(e?.response?.data?.detail ?? "Publish failed", "error"); }
-  }
+  // Keyboard: N new test, / search
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "n" || e.key === "N") { e.preventDefault(); router.push("/tests/new"); }
+      if (e.key === "/") { e.preventDefault(); searchRef.current?.focus(); }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [router]);
 
-  async function handleDelete(id: string) {
-    try { await api.delete(`/tests/${id}`); toast("Test deleted"); load(); }
-    catch (e: any) { toast(e?.response?.data?.detail ?? "Delete failed", "error"); }
-  }
-
-  function triggerDownload(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = filename; a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function handleExport(id: string, title: string) {
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30);
+  async function handlePublish(t: Test) {
+    setBusyId(t.id);
     try {
-      const res = await api.get(`/tests/${id}/export`, { responseType: "blob" });
-      const isZip = res.headers["content-type"]?.includes("zip");
-      triggerDownload(res.data, `quizbuilder_${slug}.${isZip ? "zip" : "json"}`);
-      toast("Export downloaded");
-    } catch { toast("Export failed", "error"); }
+      await api.post(`/tests/${t.id}/publish`);
+      const fresh: Test[] = (await api.get("/tests")).data;
+      setTests(fresh);
+      const pub = fresh.find((x) => x.id === t.id);
+      toast("Published — students can take it now", "success", pub ? { action: { label: "Share", run: () => setShareTest(pub) } } : undefined);
+    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not publish", "error"); }
+    finally { setBusyId(null); }
   }
 
-  async function handleOfflineDownload(id: string, title: string) {
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30);
+  async function handleDelete(t: Test) {
+    setTests((list) => list.filter((x) => x.id !== t.id));
     try {
-      const res = await api.get(`/tests/${id}/export`, { responseType: "blob" });
-      const isZip = res.headers["content-type"]?.includes("zip");
-      triggerDownload(res.data, `quizbuilder_${slug}.${isZip ? "zip" : "json"}`);
-      toast("Bundle downloaded");
-    } catch { toast("Download failed", "error"); }
-  }
-
-  async function handleLaunchLive(id: string) {
-    setLaunchingLive(id);
-    try {
-      const res = await api.post("/live/games", { test_id: id, time_limit_seconds: 20 });
-      window.open(`/live/${res.data.game_id}/host`, "_blank");
-      toast(`Live game created — PIN: ${res.data.pin}`);
+      await api.delete(`/tests/${t.id}`);
+      toast(`Deleted “${t.title}”`, "success", {
+        action: {
+          label: "Undo",
+          run: async () => {
+            try { await api.post(`/tests/${t.id}/restore`); await load(true); toast("Test restored"); }
+            catch { toast("Could not restore the test", "error"); }
+          },
+        },
+      });
     } catch (e: any) {
-      toast(e?.response?.data?.detail ?? "Could not create live game", "error");
-    } finally {
-      setLaunchingLive(null);
+      toast(e?.response?.data?.detail ?? "Could not delete", "error");
+      load(true);
     }
   }
 
-  async function handleClone(id: string) {
-    setCloningId(id);
-    try { await api.post(`/tests/${id}/clone`); toast("Test cloned"); load(); }
-    catch (e: any) { toast(e?.response?.data?.detail ?? "Clone failed", "error"); }
-    finally { setCloningId(null); }
+  async function handleClone(t: Test) {
+    try { await api.post(`/tests/${t.id}/clone`); toast(`Made a copy of “${t.title}”`); load(true); }
+    catch (e: any) { toast(e?.response?.data?.detail ?? "Could not duplicate", "error"); }
   }
 
-  async function handleImportCsv(file: File) {
-    setImporting(true); setImportError("");
+  async function handleExport(t: Test, what: "backup" | "app") {
     try {
-      const form = new FormData(); form.append("file", file);
-      await api.post("/tests/import-csv", form, { headers: { "Content-Type": "multipart/form-data" } });
-      toast("CSV imported"); load();
-    } catch (e: any) { setImportError(e?.response?.data?.detail ?? "CSV import failed — check the file format"); }
-    finally { setImporting(false); }
+      const res = await api.get(`/tests/${t.id}/export`, { responseType: "blob" });
+      const isZip = res.headers["content-type"]?.includes("zip");
+      download(res.data, `quizbuilder_${slug(t.title)}.${isZip ? "zip" : "json"}`);
+      toast(what === "app" ? "Downloaded — open it in the app to study offline" : "Backup downloaded");
+    } catch { toast("Download failed", "error"); }
   }
 
-  async function handleImportFile(file: File) {
+  async function importFile(file: File) {
     setImporting(true); setImportError("");
+    const name = file.name.toLowerCase();
     try {
-      if (file.name.endsWith(".zip")) {
+      let res;
+      if (name.endsWith(".csv")) {
         const form = new FormData(); form.append("file", file);
-        await api.post("/tests/import-bundle", form, { headers: { "Content-Type": "multipart/form-data" } });
+        res = await api.post("/tests/import-csv", form, { headers: { "Content-Type": "multipart/form-data" } });
+      } else if (name.endsWith(".zip")) {
+        const form = new FormData(); form.append("file", file);
+        res = await api.post("/tests/import-bundle", form, { headers: { "Content-Type": "multipart/form-data" } });
+      } else if (name.endsWith(".json")) {
+        let body;
+        try { body = JSON.parse(await file.text()); }
+        catch { throw { response: { data: { detail: `${file.name} isn't valid JSON.` } } }; }
+        res = await api.post("/tests/import", body);
       } else {
-        const text = await file.text();
-        await api.post("/tests/import", JSON.parse(text));
+        throw { response: { data: { detail: `${file.name}: QuizBuilder imports .json, .zip and .csv files.` } } };
       }
-      toast("Test imported"); load();
-    } catch (e: any) { setImportError(e?.response?.data?.detail ?? "Import failed — check the file format"); }
-    finally { setImporting(false); }
+      toast(`Imported “${res.data.title}”`, "success", { action: { label: "Open", run: () => router.push(`/tests/${res.data.id}`) } });
+      load(true);
+    } catch (e: any) {
+      const d = e?.response?.data?.detail;
+      setImportError(typeof d === "string" ? d : `Could not import ${file.name} — check the file format.`);
+    } finally { setImporting(false); }
   }
 
-  const filtered = tests.filter((t) =>
-    !search || t.title.toLowerCase().includes(search.toLowerCase())
-  );
+  // Drop a file anywhere on the page to import it
+  function onDragEnter(e: React.DragEvent) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    dragDepth.current++; setDragging(true);
+  }
+  function onDragLeave() { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }
+  function onDrop(e: React.DragEvent) {
+    e.preventDefault(); dragDepth.current = 0; setDragging(false);
+    const files = Array.from(e.dataTransfer.files);
+    files.reduce((p, f) => p.then(() => importFile(f)), Promise.resolve());
+  }
+
+  const counts = {
+    all: tests.length,
+    published: tests.filter((t) => t.published_at).length,
+    draft: tests.filter((t) => !t.published_at).length,
+  };
+  const toGrade = tests.reduce((n, t) => n + (t.awaiting_review_count || 0), 0);
+  const filtered = tests
+    .filter((t) => filter === "all" || (filter === "published" ? !!t.published_at : !t.published_at))
+    .filter((t) => !search || t.title.toLowerCase().includes(search.toLowerCase()));
 
   return (
-    <div>
+    <div
+      className="max-w-5xl relative min-h-[80vh]"
+      onDragEnter={onDragEnter} onDragLeave={onDragLeave}
+      onDragOver={(e) => e.preventDefault()} onDrop={onDrop}
+    >
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Tests</h1>
+      <div className="flex items-center justify-between mb-5">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Tests</h1>
+          {toGrade > 0 && (
+            <Link href="/results?grade=1" className="text-sm text-amber-700 hover:underline">
+              ✎ {plural(toGrade, "answer")} waiting for you to grade
+            </Link>
+          )}
+        </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => csvInputRef.current?.click()} disabled={importing} className="btn-outline">
-            <UploadIcon />
-            {importing ? "Importing…" : "Import CSV"}
-          </button>
-          <input ref={csvInputRef} type="file" accept=".csv,text/csv" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImportCsv(f); e.target.value = ""; }} />
-
-          <button onClick={() => fileInputRef.current?.click()} disabled={importing} className="btn-outline">
-            <UploadIcon />
-            {importing ? "Importing…" : "Import bundle"}
-          </button>
-          <input ref={fileInputRef} type="file" accept=".json,.zip,application/json,application/zip" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImportFile(f); e.target.value = ""; }} />
-
-          <Link href="/tests/new" className="btn-primary">+ New Test</Link>
+          <Menu width="w-72" button={() => (
+            <button disabled={importing} className="btn-outline"><UploadIcon />{importing ? "Importing…" : "Import"}</button>
+          )}>
+            <MenuItem onClick={() => fileInputRef.current?.click()} label="Test or backup" hint=".json  .zip" />
+            <MenuItem onClick={() => fileInputRef.current?.click()} label="Spreadsheet of questions" hint=".csv" />
+            <p className="px-4 pt-1 pb-2 text-xs text-gray-400">Tip: you can also drop files anywhere on this page.</p>
+          </Menu>
+          <input ref={fileInputRef} type="file" multiple accept=".json,.zip,.csv,application/json,application/zip,text/csv" className="hidden"
+            onChange={(e) => { const fs = Array.from(e.target.files ?? []); fs.reduce((p, f) => p.then(() => importFile(f)), Promise.resolve()); e.target.value = ""; }} />
+          <Link href="/tests/new" className="btn-primary" title="New test (N)">+ New test</Link>
         </div>
       </div>
 
       {importError && (
-        <p className="mb-4 text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-4 py-2">{importError}</p>
-      )}
-
-      {/* Search */}
-      {!loading && tests.length > 0 && (
-        <div className="mb-4">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tests…"
-            className="input w-full max-w-sm"
-          />
+        <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-4 py-2 flex items-start justify-between gap-3">
+          <span>{importError}</span>
+          <button onClick={() => setImportError("")} className="text-red-400 hover:text-red-700" aria-label="Dismiss"><XIcon /></button>
         </div>
       )}
 
-      {/* Loading skeletons */}
-      {loading && (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => <SkeletonCard key={i} />)}
+      {/* Filters + search */}
+      {!loading && tests.length > 0 && (
+        <div className="flex items-center gap-3 mb-4">
+          <div className="flex bg-white border border-gray-200 rounded-lg p-0.5">
+            {(["all", "published", "draft"] as Filter[]).map((f) => (
+              <button key={f} onClick={() => setFilter(f)}
+                className={`px-3 py-1 rounded-md text-sm font-medium transition ${filter === f ? "bg-gray-900 text-white" : "text-gray-500 hover:text-gray-800"}`}>
+                {f === "all" ? "All" : f === "published" ? "Published" : "Drafts"}
+                <span className={`ml-1.5 text-xs ${filter === f ? "text-gray-300" : "text-gray-400"}`}>{counts[f]}</span>
+              </button>
+            ))}
+          </div>
+          <input ref={searchRef} value={search} onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Escape") { setSearch(""); (e.target as HTMLInputElement).blur(); } }}
+            placeholder="Search tests   /" className="input flex-1 max-w-xs" />
+        </div>
+      )}
+
+      {loading && <div className="space-y-3">{[1, 2, 3].map((i) => <SkeletonCard key={i} />)}</div>}
+
+      {!loading && loadError && (
+        <div className="card text-center py-10">
+          <p className="text-gray-700 font-medium mb-3">{loadError}</p>
+          <button onClick={() => load()} className="btn-primary">Try again</button>
         </div>
       )}
 
       {/* Empty state */}
-      {!loading && tests.length === 0 && (
-        <div className="text-center py-16">
-          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-amber-50 flex items-center justify-center">
-            <svg className="w-8 h-8 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-              <path strokeLinecap="round" strokeLinejoin="round"
-                d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
-            </svg>
-          </div>
-          <p className="text-gray-500 font-medium mb-1">No tests yet</p>
-          <p className="text-sm text-gray-400 mb-4">Create your first test or import an example bundle.</p>
+      {!loading && !loadError && tests.length === 0 && (
+        <div className="text-center py-16 border-2 border-dashed border-gray-200 rounded-2xl bg-white/50">
+          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-amber-50 flex items-center justify-center text-3xl">🐝</div>
+          <p className="text-gray-800 font-semibold text-lg mb-1">Make your first test</p>
+          <p className="text-sm text-gray-500 mb-5 max-w-sm mx-auto">
+            Write questions here, or bring them in from a spreadsheet (.csv) or a QuizBuilder file. You can drop a file right on this box.
+          </p>
           <div className="flex items-center justify-center gap-3">
-            <Link href="/tests/new" className="btn-primary">+ New Test</Link>
-            <button onClick={() => fileInputRef.current?.click()} className="btn-outline">
-              <UploadIcon /> Import bundle
-            </button>
+            <Link href="/tests/new" className="btn-primary">+ New test</Link>
+            <button onClick={() => fileInputRef.current?.click()} className="btn-outline"><UploadIcon /> Import a file</button>
           </div>
         </div>
       )}
 
-      {/* No search results */}
       {!loading && tests.length > 0 && filtered.length === 0 && (
-        <p className="text-sm text-gray-400 py-8 text-center">No tests match &ldquo;{search}&rdquo;</p>
-      )}
-
-      {/* Tests list */}
-      {!loading && filtered.length > 0 && (
-        <div className="space-y-3">
-          {filtered.map((t) => {
-            const qCount = questionCount(t);
-            return (
-              <div key={t.id} className="card space-y-2">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <p className="font-semibold text-gray-900">{t.title}</p>
-                      {!t.published_at && (
-                        <span className="text-xs bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-medium">Draft</span>
-                      )}
-                      {t.published_at && (
-                        <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-medium">Published</span>
-                      )}
-                      {t.practice_enabled && (
-                        <span className="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-medium">📱 Practice</span>
-                      )}
-                    </div>
-                    <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5 flex-wrap">
-                      <span className="bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">{modeLabel(t.mode)}</span>
-                      <span className="bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded">{accessLabel(t.access)}</span>
-                      {t.draw_count
-                        ? <span className="text-amber-600 font-medium">random draw · {t.draw_count} of {qCount}</span>
-                        : <span>{qCount} question{qCount !== 1 ? "s" : ""}</span>}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Link href={`/tests/${t.id}`}
-                      className="px-3 py-1.5 text-sm font-medium bg-amber-500 text-white rounded-lg hover:bg-amber-600 transition-colors">
-                      Edit
-                    </Link>
-                    <ActionsMenu>
-                      <MenuItem onClick={() => setPreviewId(t.id)} label="Preview" />
-                      {t.link_token && <MenuItem href={`/take/${t.link_token}`} target="_blank" label="Take test" />}
-                      {!t.published_at && <MenuItem onClick={() => handlePublish(t.id)} label="Publish" />}
-                      <MenuItem
-                        onClick={() => handleLaunchLive(t.id)}
-                        label={launchingLive === t.id ? "Launching…" : "🎮 Launch Live Game"}
-                        disabled={launchingLive === t.id}
-                      />
-                      <MenuItem href={`/results?test_id=${t.id}`} label="Results" />
-                      {t.access === "code" && <MenuItem onClick={() => setCodesTest(t)} label="🔑 Access codes" />}
-                      <MenuItem onClick={() => handleClone(t.id)} label={cloningId === t.id ? "Cloning…" : "Clone"} disabled={cloningId === t.id} />
-                      {t.practice_enabled && (
-                        <MenuItem onClick={() => setPracticeQrId(t.id)} label="📱 Practice QR" />
-                      )}
-                      {t.practice_enabled && (
-                        <MenuItem onClick={() => handleOfflineDownload(t.id, t.title)} label="↓ Download for app" />
-                      )}
-                      <MenuItem onClick={() => handleExport(t.id, t.title)} label="↓ Export backup" />
-                      <div className="border-t border-gray-100 my-1" />
-                      <MenuItem onClick={() => setConfirmDelete(t)} label="Delete" danger />
-                    </ActionsMenu>
-                  </div>
-                </div>
-
-                {t.link_token && <SharePanel token={t.link_token} />}
-              </div>
-            );
-          })}
+        <div className="text-center py-10 text-sm text-gray-500">
+          No {filter === "all" ? "" : filter === "published" ? "published " : "draft "}tests{search && <> match &ldquo;{search}&rdquo;</>}.{" "}
+          <button className="text-amber-600 font-medium hover:underline" onClick={() => { setSearch(""); setFilter("all"); }}>Show all tests</button>
         </div>
       )}
 
-      {previewId && <PreviewModal testId={previewId} onClose={() => setPreviewId(null)} />}
-
-      {codesTest && <AccessCodesModal test={codesTest} onClose={() => setCodesTest(null)} />}
-
-      {practiceQrId && (
-        <QrModal
-          url={`${baseUrl.replace(/\/$/, "")}/api/v1/tests/${practiceQrId}/practice-bundle`}
-          title="Practice QR"
-          subtitle="Scan with the QuizBuilder mobile app to download this bundle."
-          onClose={() => setPracticeQrId(null)}
-        />
+      {!loading && filtered.length > 0 && (
+        <div className="space-y-2.5">
+          {filtered.map((t) => (
+            <TestRow
+              key={t.id} t={t} busy={busyId === t.id}
+              onPublish={() => handlePublish(t)}
+              onShare={() => setShareTest(t)}
+              onPreview={() => setPreviewId(t.id)}
+              onLive={() => setLiveTest(t)}
+              onClone={() => handleClone(t)}
+              onExport={() => handleExport(t, "backup")}
+              onAppBundle={() => handleExport(t, "app")}
+              onDelete={() => handleDelete(t)}
+            />
+          ))}
+        </div>
       )}
 
-      <ConfirmDialog
-        open={!!confirmDelete}
-        title="Delete test?"
-        message={`"${confirmDelete?.title}" and all its sessions will be permanently deleted.`}
-        confirmLabel="Delete"
-        danger
-        onConfirm={() => { if (confirmDelete) handleDelete(confirmDelete.id); setConfirmDelete(null); }}
-        onCancel={() => setConfirmDelete(null)}
-      />
+      {dragging && (
+        <div className="absolute inset-0 z-40 rounded-2xl border-2 border-dashed border-amber-400 bg-amber-50/90 flex items-center justify-center pointer-events-none">
+          <div className="text-center">
+            <UploadIcon className="w-10 h-10 mx-auto text-amber-500 mb-2" />
+            <p className="text-lg font-semibold text-amber-800">Drop to import</p>
+            <p className="text-sm text-amber-700">.json, .zip or .csv</p>
+          </div>
+        </div>
+      )}
+
+      {previewId && <TestPreview testId={previewId} onClose={() => setPreviewId(null)} />}
+      {shareTest && <ShareDialog test={shareTest} onClose={() => setShareTest(null)} />}
+      {liveTest && <LiveDialog test={liveTest} onClose={() => setLiveTest(null)} />}
+
+      <ShortcutSheet title="Tests" items={[
+        { keys: ["N"], label: "New test" },
+        { keys: ["/"], label: "Search" },
+      ]} />
     </div>
   );
 }

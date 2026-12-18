@@ -109,7 +109,7 @@ Response: `{"created": 12, "question_ids": ["...", ...]}`
 All endpoints require `admin` or `manager` role.
 
 ### `GET /tests`
-List all tests (excludes deleted).
+List all tests (excludes deleted). Each test also carries its activity: `submitted_count`, `in_progress_count`, `awaiting_review_count`, `avg_score_pct`, `last_submitted_at`.
 
 ### `GET /tests/{id}`
 Get test details including all blocks and embedded question data.
@@ -146,6 +146,9 @@ Generate a `link_token` and set `published_at`. The test becomes accessible to t
 
 ### `DELETE /tests/{id}`
 Soft-delete a test. Requires `admin` role.
+
+### `POST /tests/{id}/restore`
+Undo a delete: clears `deleted_at` and returns the test. Requires `admin` role. 404 if the test is not deleted.
 
 ### `POST /tests/{id}/clone`
 Duplicate a test and all its blocks as a new **unpublished** test. Questions are cloned as new independent copies, so editing the clone never affects the original.
@@ -199,6 +202,12 @@ Public endpoint — returns the test as a practice-bundle JSON for the mobile ap
 ---
 
 ## Sessions (Taker API — no auth required)
+
+### `GET /sessions/take/{link_token}/info`
+What a taker sees before starting: `title`, `description`, `question_count`, `time_limit_minutes`, `access`, `allow_multiple_attempts`, `max_attempts`, `show_score`, `available` (inside the availability window now), `available_from`, `available_until`. 404 for an unknown or unpublished code.
+
+### `GET /sessions/{id}/resume`
+Pick an active attempt back up (after a reload or dropped connection). Returns the same payload as starting, in the same question and option order, plus `answers` (question id → saved value) and `test_title`. 409 once the attempt is submitted or out of time.
 
 ### `POST /sessions/take/{link_token}`
 Start a new session. Returns all questions for the session.
@@ -270,15 +279,25 @@ Re-fetch the result of a submitted session.
 
 Requires `admin` or `manager` role.
 
+Reviewers can read results and grade.
+
+### `GET /results/overview`
+One row per test: `submitted`, `in_progress`, `awaiting_review`, `avg_score_pct`, `pass_rate_pct`, `last_submitted_at`.
+
 ### `GET /results`
-List sessions across all tests, with filtering.
-Query params: `test_id`, `status`, `review_status`
+Attempts for one test, newest first. Query param: `test_id` (required).
+
+### `GET /results/questions`
+Per-question statistics over submitted attempts. Query param: `test_id`. Each row: `answered`, `correct` (scored above 0), `needs_review`, `correct_pct` (of graded answers), in test order.
 
 ### `GET /results/export/csv`
-Download submitted sessions for one test as CSV. Query param: `test_id` (required). Columns: `session_id, taker_email, status, review_status, score_pct, passed, started_at, submitted_at`.
+Download submitted attempts for one test as CSV. Query param: `test_id` (required). Columns: `taker, score_pct, passed, review_status, started_at, submitted_at, Q1…Qn, session_id` — each `Q` column holds the points earned, or `to grade`.
 
 ### `GET /results/{session_id}`
-Get a single session result with all answers.
+One attempt with every answer in the order the taker saw them, including `points`, `manual_score`, `reviewer_comment` and `reviewed_at`.
+
+### `PUT /results/{session_id}/answers/{question_id}/grade`
+Award points to one answer: `{"score": 2, "comment": "optional"}` (0 … the question's points). Works for open answers and to override an automatic score. When no answer is left to grade, the attempt gets its final `score_pct` and `passed`, and `review_status` becomes `reviewed`. Returns the updated attempt.
 
 ---
 

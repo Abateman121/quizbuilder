@@ -40,6 +40,7 @@ export default function PlayPage() {
   const [avatarColor, setAvatarColor] = useState("#f59e0b");
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [answered, setAnswered] = useState<string | null>(null); // question_id of answered question
+  const [choice, setChoice] = useState<{ qId: string; value: string; label: string } | null>(null);
   const [playerResult, setPlayerResult] = useState<PlayerResult | null>(null);
   const [error, setError] = useState("");
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -116,11 +117,12 @@ export default function PlayPage() {
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [playerId, gameId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function submitAnswer(value: any) {
+  async function submitAnswer(value: any, label = "") {
     if (!playerId || !gameState || gameState.state !== "question_active") return;
     const qId = gameState.question?.id;
     if (!qId || answered === qId) return;
     setAnswered(qId);
+    setChoice({ qId, value: String(value.selected), label });
     try {
       await api.post(`/live/games/${gameId}/answer`, { player_id: playerId, value });
     } catch (e: any) {
@@ -213,8 +215,9 @@ export default function PlayPage() {
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
-                <p className="text-white font-semibold">Answer submitted!</p>
-                <p className="text-gray-400 text-sm">Waiting for results…</p>
+                <p className="text-white font-semibold">Answer locked in</p>
+                {choice?.qId === q.id && choice.label && <p className="text-amber-300 font-bold text-lg">{choice.label}</p>}
+                <p className="text-gray-400 text-sm">Look at the big screen…</p>
               </div>
             ) : (
               <>
@@ -224,7 +227,7 @@ export default function PlayPage() {
                     {q.options_json.map((opt: any, i: number) => (
                       <button
                         key={opt.id}
-                        onClick={() => submitAnswer({ selected: opt.id })}
+                        onClick={() => submitAnswer({ selected: opt.id }, OPTION_LABELS[i])}
                         className="rounded-2xl p-5 text-white font-bold text-left flex items-start gap-3 active:scale-95 transition-transform"
                         style={{ backgroundColor: OPTION_COLORS[i % OPTION_COLORS.length] }}
                       >
@@ -243,7 +246,7 @@ export default function PlayPage() {
                     {[{ label: "True", val: "true" }, { label: "False", val: "false" }].map((o, i) => (
                       <button
                         key={o.val}
-                        onClick={() => submitAnswer({ selected: o.val })}
+                        onClick={() => submitAnswer({ selected: o.val }, o.label)}
                         className="rounded-2xl py-10 text-white font-bold text-2xl text-center active:scale-95 transition-transform"
                         style={{ backgroundColor: OPTION_COLORS[i] }}
                       >
@@ -305,7 +308,8 @@ export default function PlayPage() {
                     {OPTION_LABELS[i]}
                   </span>
                   <RichTextViewer content={opt.content_json} className="text-white text-sm font-medium" />
-                  {isCorrect && <span className="ml-auto text-white font-bold">✓</span>}
+                  {choice?.value === String(opt.id) && <span className="ml-auto text-[11px] font-bold bg-black/25 px-2 py-0.5 rounded-full">you</span>}
+                  {isCorrect && <span className={`${choice?.value === String(opt.id) ? "" : "ml-auto"} text-white font-bold`}>✓</span>}
                 </div>
               );
             })}

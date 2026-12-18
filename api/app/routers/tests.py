@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 from app.auth import require_role
 from app.config import settings
 from app.db import get_db
-from app.models.core import AccessCode, MediaFile, Question, Test, TestBlock, TestBlockQuestion, User
+from app.models.core import AccessCode, MediaFile, Question, Session, Test, TestBlock, TestBlockQuestion, User
 from app.normalize import normalize_correct_answer
 
 router = APIRouter()
@@ -113,6 +113,12 @@ class TestOut(BaseModel):
     published_at: str | None
     blocks: list[BlockOut]
     created_at: str
+    # Activity, filled in by the list endpoint only (None elsewhere)
+    submitted_count: int | None = None
+    in_progress_count: int | None = None
+    awaiting_review_count: int | None = None
+    avg_score_pct: int | None = None
+    last_submitted_at: str | None = None
 
 
 # ── Detail schemas (include embedded question data) ───────────────────────────
@@ -378,7 +384,43 @@ async def list_tests(
         .options(selectinload(Test.blocks).selectinload(TestBlock.block_questions))
         .order_by(Test.created_at.desc())
     )
-    return [_test_out(t) for t in result.scalars().all()]
+    tests = result.scalars().all()
+
+    # One grouped query for every test's activity (submissions, in progress, grading queue).
+    stats: dict[str, dict[str, Any]] = {}
+    if tests:
+        rows = await db.execute(
+            select(
+                Session.test_id,
+                func.count().filter(Session.status == "submitted"),
+                func.count().filter(Session.status == "active"),
+                func.count().filter(Session.review_status == "awaiting_review", Session.status == "submitted"),
+                func.avg(Session.score_pct).filter(Session.status == "submitted"),
+                func.max(Session.submitted_at),
+            )
+            .where(Session.test_id.in_([t.id for t in tests]))
+            .group_by(Session.test_id)
+        )
+        for test_id, submitted, active, awaiting, avg, last in rows.all():
+            stats[test_id] = {
+                "submitted_count": submitted,
+                "in_progress_count": active,
+                "awaiting_review_count": awaiting,
+                "avg_score_pct": round(avg) if avg is not None else None,
+                "last_submitted_at": last.isoformat() if last else None,
+            }
+
+    out = []
+    for t in tests:
+        o = _test_out(t)
+        s = stats.get(t.id, {})
+        o.submitted_count = s.get("submitted_count", 0)
+        o.in_progress_count = s.get("in_progress_count", 0)
+        o.awaiting_review_count = s.get("awaiting_review_count", 0)
+        o.avg_score_pct = s.get("avg_score_pct")
+        o.last_submitted_at = s.get("last_submitted_at")
+        out.append(o)
+    return out
 
 
 @router.get("/{test_id}", response_model=TestDetailOut)
@@ -480,6 +522,26 @@ async def delete_test(
     test = await _load_test(test_id, user.tenant_id, db)
     test.deleted_at = datetime.now(timezone.utc)
     await db.commit()
+
+
+@router.post("/{test_id}/restore", response_model=TestOut)
+async def restore_test(
+    test_id: str,
+    user: User = Depends(require_role("admin")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Undo a delete: tests are soft-deleted, so bring one back with everything in it."""
+    result = await db.execute(
+        select(Test)
+        .where(Test.id == test_id, Test.tenant_id == user.tenant_id, Test.deleted_at.is_not(None))
+        .options(selectinload(Test.blocks).selectinload(TestBlock.block_questions))
+    )
+    test = result.scalar_one_or_none()
+    if not test:
+        raise HTTPException(status_code=404, detail="Deleted test not found")
+    test.deleted_at = None
+    await db.commit()
+    return _test_out(test)
 
 
 # ── Clone ─────────────────────────────────────────────────────────────────────

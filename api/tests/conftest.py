@@ -19,7 +19,7 @@ from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.db import Base, get_db
-from app.main import app
+from app.main import api_v1, app
 from app.models.core import Tenant, User  # noqa: F401 — ensure models are registered
 from app.auth import hash_password
 
@@ -77,13 +77,17 @@ async def client(db: AsyncSession) -> AsyncClient:
     async def override_get_db():
         yield db
 
-    app.dependency_overrides[get_db] = override_get_db
+    # The routes live on the api_v1 sub-app mounted at /api/v1. Overrides are
+    # per FastAPI instance, so set it there too, or requests hit DATABASE_URL.
+    for target in (app, api_v1):
+        target.dependency_overrides[get_db] = override_get_db
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
     ) as ac:
         yield ac
-    app.dependency_overrides.clear()
+    for target in (app, api_v1):
+        target.dependency_overrides.clear()
 
 
 # ── Tenant + admin user fixture ───────────────────────────────────────────────
