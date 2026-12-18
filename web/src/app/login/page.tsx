@@ -25,7 +25,14 @@ export default function LoginPage() {
         router.push("/dashboard");
       }
     } catch (err: any) {
-      setError(err?.response?.data?.detail ?? "Login failed");
+      const status = err?.response?.status;
+      setError(
+        status === 401
+          ? "That email and password don't match. Check them and try again."
+          : status
+            ? "Something went wrong on the server. Try again in a moment."
+            : "Can't reach QuizBuilder. Check that the server is running."
+      );
     } finally {
       setLoading(false);
     }
@@ -50,7 +57,7 @@ export default function LoginPage() {
         </div>
         <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-lg border border-gray-100 p-8 space-y-5">
           {error && (
-            <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <p role="alert" className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
               {error}
             </p>
           )}
@@ -59,6 +66,8 @@ export default function LoginPage() {
             <input
               type="email"
               required
+              autoFocus
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input w-full"
@@ -69,6 +78,7 @@ export default function LoginPage() {
             <input
               type="password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="input w-full"

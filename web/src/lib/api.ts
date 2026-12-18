@@ -26,14 +26,19 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// On 401, clear cookies and redirect to login — but not on public /take routes
+// On 401, clear cookies and redirect to login — but not on public /take routes,
+// and not for the sign-in request itself: a wrong password is also a 401, and
+// reloading the login page would wipe the error before anyone could read it.
 api.interceptors.response.use(
   (res) => res,
   (err) => {
+    const url: string = err?.config?.url ?? "";
     if (
       err?.response?.status === 401 &&
       typeof window !== "undefined" &&
-      !window.location.pathname.startsWith("/take")
+      !url.startsWith("/auth/") &&
+      !window.location.pathname.startsWith("/take") &&
+      window.location.pathname !== "/login"
     ) {
       clearAuthCookies();
       window.location.href = "/login";

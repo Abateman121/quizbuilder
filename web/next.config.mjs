@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
+  // The standalone image doesn't ship `sharp`, so on-the-fly image
+  // optimisation fails there; our images are small static icons anyway.
+  images: { unoptimized: true },
   async rewrites() {
     // Proxy all /api/v1/* requests to the API container on the internal Docker network.
     // This means the browser always calls the same origin (port 3000) and never needs
