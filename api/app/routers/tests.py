@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 from app.auth import require_role
 from app.config import settings
 from app.db import get_db
-from app.models.core import AccessCode, MediaFile, Question, Session, Test, TestBlock, TestBlockQuestion, User
+from app.models.core import AccessCode, LiveGame, MediaFile, Question, Session, Test, TestBlock, TestBlockQuestion, User
 from app.normalize import normalize_correct_answer
 
 router = APIRouter()
@@ -119,6 +119,8 @@ class TestOut(BaseModel):
     awaiting_review_count: int | None = None
     avg_score_pct: int | None = None
     last_submitted_at: str | None = None
+    live_game_count: int | None = None
+    last_live_at: str | None = None
 
 
 # ── Detail schemas (include embedded question data) ───────────────────────────
@@ -409,6 +411,16 @@ async def list_tests(
                 "avg_score_pct": round(avg) if avg is not None else None,
                 "last_submitted_at": last.isoformat() if last else None,
             }
+        # Live games played from each test (a game that never left the lobby doesn't count)
+        live_rows = await db.execute(
+            select(LiveGame.test_id, func.count(), func.max(LiveGame.created_at))
+            .where(LiveGame.test_id.in_([t.id for t in tests]), LiveGame.current_question_index >= 0)
+            .group_by(LiveGame.test_id)
+        )
+        for test_id, n, last in live_rows.all():
+            stats.setdefault(test_id, {}).update(
+                live_game_count=n, last_live_at=last.isoformat() if last else None,
+            )
 
     out = []
     for t in tests:
@@ -419,6 +431,8 @@ async def list_tests(
         o.awaiting_review_count = s.get("awaiting_review_count", 0)
         o.avg_score_pct = s.get("avg_score_pct")
         o.last_submitted_at = s.get("last_submitted_at")
+        o.live_game_count = s.get("live_game_count", 0)
+        o.last_live_at = s.get("last_live_at")
         out.append(o)
     return out
 
@@ -509,6 +523,20 @@ async def publish_test(
     if not test.link_token:
         test.link_token = await _generate_short_code(db)
     test.published_at = datetime.now(timezone.utc)
+    await db.commit()
+    return _test_out(await _load_test(test_id, user.tenant_id, db))
+
+
+@router.post("/{test_id}/unpublish", response_model=TestOut)
+async def unpublish_test(
+    test_id: str,
+    user: User = Depends(require_role("admin", "manager")),
+    db: AsyncSession = Depends(get_db),
+):
+    """Close the test to new students. The code is kept, so opening it again
+    hands out the same link; attempts already started can still be submitted."""
+    test = await _load_test(test_id, user.tenant_id, db)
+    test.published_at = None
     await db.commit()
     return _test_out(await _load_test(test_id, user.tenant_id, db))
 

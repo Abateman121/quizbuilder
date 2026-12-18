@@ -8,7 +8,9 @@ import RichTextEditor from "@/components/RichTextEditor";
 import { tiptapToText } from "@/components/RichTextViewer";
 import { useToast } from "@/components/Toast";
 import TestPreview from "@/components/TestPreview";
-import { ShareDialog } from "@/components/ShareDialog";
+import { StudentLink, AccessCodes, PracticeQr } from "@/components/Sharing";
+import TestResults from "@/components/TestResults";
+import { Menu, MenuItem, DotsButton, download, slug } from "@/components/Menu";
 import { ShortcutSheet, isTyping } from "@/components/Shortcuts";
 import { QUESTION_TYPES, typeInfo, plural } from "@/lib/questionTypes";
 import {
@@ -22,7 +24,13 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 
 /*
- * The test editor.
+ * A test's page. The questions are made once; each tab is one way to use them:
+ *   Questions     write and arrange them
+ *   Assign        students take it on their own (code / link) and get scored
+ *   Results       those students' scores, and grading written answers
+ *   Live game     play it in class on the big screen
+ *   Practice app  students study it offline on their phones
+ * The tab is kept in the address (?tab=assign) so lists can link straight to it.
  *
  * - Questions are stored as soon as you press "Save question" (POST/PUT /questions).
  * - Everything else — title, settings, which questions are in which section and in
@@ -60,6 +68,16 @@ type QForm = {
 
 type Settings = typeof defaultSettings;
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "needs-title";
+
+type Tab = "questions" | "assign" | "results" | "live" | "practice";
+/** `pick` labels the ways to use a test in the "Ready?" choice under the questions. */
+const TABS: { key: Tab; label: string; icon: string; hint: string; pick?: string }[] = [
+  { key: "questions", label: "Questions", icon: "✎", hint: "Write and arrange the questions" },
+  { key: "assign", label: "Assign", icon: "📝", hint: "Students take it on their own and get a score", pick: "Assign it" },
+  { key: "results", label: "Results", icon: "📊", hint: "Scores of students who took it, and grading" },
+  { key: "live", label: "Live game", icon: "🎮", hint: "Play it in class on the big screen", pick: "Play it live" },
+  { key: "practice", label: "Practice app", icon: "📱", hint: "Students study it offline on their phones", pick: "Practise on phones" },
+];
 
 const defaultSettings = {
   title: "", description: "", mode: "async", access: "open",
@@ -471,11 +489,15 @@ export default function TestForm({ testId }: { testId?: string }) {
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [blocks, setBlocks] = useState<Block[]>([emptyBlock()]);
   const [meta, setMeta] = useState<{ published_at: string | null; link_token: string | null }>({ published_at: null, link_token: null });
-  const [tab, setTab] = useState<"questions" | "settings">("questions");
+  const [tab, setTabState] = useState<Tab>("questions");
+  const [gradeFirst, setGradeFirst] = useState(false);
+  const [toGrade, setToGrade] = useState(0);
+  const [liveSeconds, setLiveSeconds] = useState(20);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState("");
   const [preview, setPreview] = useState(false);
-  const [share, setShare] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
   const [qForm, setQForm] = useState<QForm | null>(null);
@@ -500,6 +522,30 @@ export default function TestForm({ testId }: { testId?: string }) {
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
+
+  // ── Tabs ─────────────────────────────────────────────────────────────────
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const t = q.get("tab") as Tab | null;
+    if (t && TABS.some((x) => x.key === t) && testId) setTabState(t);
+    setGradeFirst(q.get("grade") === "1");
+  }, [testId]);
+
+  function setTab(t: Tab) {
+    setTabState(t);
+    const base = window.location.pathname;
+    window.history.replaceState(null, "", t === "questions" ? base : `${base}?tab=${t}`);
+    window.scrollTo({ top: 0 });
+  }
+
+  // How many answers wait for grading (shown on the Results tab)
+  useEffect(() => {
+    if (!id) return;
+    api.get("/results/overview")
+      .then((r) => setToGrade(r.data.find((o: any) => o.test_id === id)?.awaiting_review ?? 0))
+      .catch(() => {});
+  }, [id, tab]);
 
   // ── Load ─────────────────────────────────────────────────────────────────
 
@@ -623,7 +669,7 @@ export default function TestForm({ testId }: { testId?: string }) {
         saveNow().then((ok) => ok && toast("Saved"));
         return;
       }
-      if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey || qForm || preview || share) return;
+      if (isTyping(e) || e.ctrlKey || e.metaKey || e.altKey || qForm || preview) return;
       if (e.key === "n" || e.key === "N") { e.preventDefault(); setTab("questions"); openNew(blocks.length - 1); }
     }
     window.addEventListener("keydown", onKey);
@@ -793,9 +839,67 @@ export default function TestForm({ testId }: { testId?: string }) {
       if (!(await saveNow())) return;
       const r = await api.post(`/tests/${latest.current.id}/publish`);
       setMeta({ published_at: r.data.published_at, link_token: r.data.link_token });
-      toast("Published — students can take it now", "success", { action: { label: "Share", run: () => setShare(true) } });
-    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not publish", "error"); }
+      toast("Open — students can take it now");
+    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not open the test", "error"); }
     finally { setPublishing(false); }
+  }
+
+  async function closeToStudents() {
+    setClosing(true);
+    try {
+      const r = await api.post(`/tests/${latest.current.id}/unpublish`);
+      setMeta({ published_at: r.data.published_at, link_token: r.data.link_token });
+      toast("Closed — new students can't start it", "success", { action: { label: "Undo", run: () => publish() } });
+    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not close the test", "error"); }
+    finally { setClosing(false); }
+  }
+
+  async function startLive() {
+    setLiveBusy(true);
+    // Open the tab now (in the click) so the popup blocker allows it, then point it at the game.
+    const win = window.open("about:blank", "_blank");
+    try {
+      if (!(await saveNow())) { win?.close(); return; }
+      const r = await api.post("/live/games", { test_id: latest.current.id, time_limit_seconds: liveSeconds });
+      const url = `/live/${r.data.game_id}/host`;
+      if (win) win.location.href = url; else window.location.href = url;
+    } catch (e: any) {
+      win?.close();
+      toast(e?.response?.data?.detail ?? "Could not start the live game", "error");
+    } finally { setLiveBusy(false); }
+  }
+
+  async function duplicateTest() {
+    if (!(await saveNow())) return;
+    try {
+      const r = await api.post(`/tests/${latest.current.id}/clone`);
+      toast(`Made a copy of “${settings.title}”`, "success", { action: { label: "Open it", run: () => router.push(`/tests/${r.data.id}`) } });
+    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not duplicate", "error"); }
+  }
+
+  async function downloadTest(what: "backup" | "app") {
+    if (!(await saveNow())) return;
+    try {
+      const res = await api.get(`/tests/${latest.current.id}/export`, { responseType: "blob" });
+      const isZip = res.headers["content-type"]?.includes("zip");
+      download(res.data, `quizbuilder_${slug(settings.title)}.${isZip ? "zip" : "json"}`);
+      toast(what === "app" ? "Downloaded — send it to students to open in the app" : "Backup downloaded");
+    } catch { toast("Download failed", "error"); }
+  }
+
+  async function deleteTest() {
+    const testIdNow = latest.current.id;
+    if (!testIdNow) return;
+    try {
+      await api.delete(`/tests/${testIdNow}`);
+      toast(`Deleted “${settings.title}”`, "success", {
+        action: { label: "Undo", run: async () => {
+          try { await api.post(`/tests/${testIdNow}/restore`); router.push(`/tests/${testIdNow}`); }
+          catch { toast("Could not restore the test", "error"); }
+        } },
+      });
+      router.push("/tests");
+    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not delete", "error"); }
   }
 
   async function openPreview() {
@@ -821,6 +925,7 @@ export default function TestForm({ testId }: { testId?: string }) {
   const total = blocks.reduce((n, b) => n + b.questions.length, 0);
   const answerable = blocks.reduce((n, b) => n + b.questions.filter((q) => typeInfo(q.data.type).answerable).length, 0);
   const totalPoints = blocks.reduce((n, b) => n + b.questions.reduce((m, q) => m + (typeInfo(q.data.type).answerable ? q.data.points : 0), 0), 0);
+  const playable = blocks.reduce((n, b) => n + b.questions.filter((q) => ["multiple_choice", "true_false"].includes(q.data.type)).length, 0);
   const simple = blocks.length === 1 && !blocks[0].title && !blocks[0].context_json;
   const published = !!meta.published_at;
   const drawCount = settings.draw_count === "" ? 0 : Number(settings.draw_count);
@@ -839,7 +944,7 @@ export default function TestForm({ testId }: { testId?: string }) {
     <div className="pb-24">
       {/* Top bar */}
       <div className="sticky top-0 z-30 -mx-8 -mt-8 px-8 pt-5 pb-0 bg-gray-50/95 backdrop-blur border-b border-gray-200 mb-6">
-       <div className="max-w-3xl">
+       <div className="max-w-4xl">
         <div className="flex items-center gap-3">
           <Link href="/tests" className="text-sm text-gray-400 hover:text-gray-700 shrink-0">← Tests</Link>
           <input
@@ -850,35 +955,41 @@ export default function TestForm({ testId }: { testId?: string }) {
             aria-label="Test title"
             className="flex-1 min-w-0 bg-transparent text-xl font-bold text-gray-900 placeholder:text-gray-300 focus:outline-none focus:bg-white rounded-lg px-2 py-1 -mx-2 border border-transparent focus:border-gray-200"
           />
-          {published
-            ? <button onClick={() => setShare(true)} className="text-[11px] bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-semibold shrink-0">Published · {meta.link_token}</button>
-            : <span className="text-[11px] bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-semibold shrink-0">Draft</span>}
+          <span className={`text-xs shrink-0 ${saveState === "error" ? "text-red-600" : saveState === "needs-title" || saveState === "dirty" ? "text-amber-700" : "text-gray-400"}`}>
+            {statusText}
+            {saveState === "error" && <button onClick={() => saveNow()} className="ml-1.5 underline font-semibold">Retry</button>}
+          </span>
+          <button onClick={openPreview} disabled={!total} className="btn-outline shrink-0" title="See it as a student">Preview</button>
+          {id && (
+            <Menu button={() => <DotsButton />}>
+              <MenuItem onClick={duplicateTest} label="Duplicate" />
+              <MenuItem onClick={() => downloadTest("backup")} label="Download a backup" hint=".json / .zip" />
+              <div className="border-t border-gray-100 my-1" />
+              <MenuItem onClick={deleteTest} label="Delete" danger />
+            </Menu>
+          )}
         </div>
-        <div className="flex items-center justify-between mt-2">
-          <div className="flex gap-1">
-            {(["questions", "settings"] as const).map((t) => (
-              <button key={t} onClick={() => setTab(t)}
-                className={`px-3 py-2 text-sm font-medium border-b-2 -mb-px transition ${tab === t ? "border-amber-500 text-gray-900" : "border-transparent text-gray-500 hover:text-gray-800"}`}>
-                {t === "questions" ? <>Questions <span className="text-gray-400 font-normal">{total}</span></> : "Settings"}
+        <div className="flex gap-1 mt-2 overflow-x-auto">
+          {TABS.map((t) => {
+            const disabled = !id && t.key !== "questions";
+            const badge =
+              t.key === "questions" ? <span className="text-gray-400 font-normal">{total}</span>
+              : t.key === "assign" && published ? <span className="w-1.5 h-1.5 rounded-full bg-green-500" title="Open to students" />
+              : t.key === "results" && toGrade > 0 ? <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 rounded-full">✎ {toGrade}</span>
+              : t.key === "practice" && settings.practice_enabled ? <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" title="On the practice app" />
+              : null;
+            return (
+              <button key={t.key} onClick={() => setTab(t.key)} disabled={disabled}
+                title={disabled ? "Give the test a title first" : t.hint}
+                className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition disabled:opacity-40 ${tab === t.key ? "border-amber-500 text-gray-900" : "border-transparent text-gray-500 hover:text-gray-800"}`}>
+                <span className="opacity-70">{t.icon}</span>{t.label}{badge}
               </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2 pb-2">
-            <span className={`text-xs mr-1 ${saveState === "error" ? "text-red-600" : saveState === "needs-title" || saveState === "dirty" ? "text-amber-700" : "text-gray-400"}`}>
-              {statusText}
-              {saveState === "error" && <button onClick={() => saveNow()} className="ml-1.5 underline font-semibold">Retry</button>}
-            </span>
-            <button onClick={openPreview} disabled={!total} className="btn-outline" title="See it as a student">Preview</button>
-            {published
-              ? <button onClick={() => setShare(true)} className="btn-primary">Share</button>
-              : <button onClick={publish} disabled={!total || publishing} className="btn-primary" title={total ? "Make it available to students" : "Add a question first"}>
-                  {publishing ? "Publishing…" : "Publish"}
-                </button>}
-          </div>
+            );
+          })}
         </div>
        </div>
       </div>
-      <div className="max-w-3xl">
+      <div className="max-w-4xl">
 
       {/* Questions tab */}
       {tab === "questions" && (
@@ -1009,20 +1120,64 @@ export default function TestForm({ testId }: { testId?: string }) {
               {simple && <span className="text-gray-400">Sections group questions — for example a reading text with its questions. They also let each student get a random selection.</span>}
             </div>
           )}
+
+          {answerable > 0 && !qForm && id && (
+            <div className="mt-8 pt-6 border-t border-gray-200">
+              <p className="text-sm font-semibold text-gray-800 mb-3">Ready? Pick how you&apos;ll use it — you can use it more than one way.</p>
+              <div className="grid grid-cols-3 gap-3">
+                {TABS.filter((t) => t.pick).map((t) => (
+                  <button key={t.key} onClick={() => setTab(t.key)} className="card text-left hover:border-amber-400 hover:bg-amber-50/40 transition">
+                    <span className="text-xl">{t.icon}</span>
+                    <span className="block font-semibold text-gray-900 mt-1">{t.pick}</span>
+                    <span className="block text-xs text-gray-500 mt-0.5">{t.hint}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Settings tab */}
-      {tab === "settings" && (
+      {/* Assign: students take it on their own */}
+      {tab === "assign" && id && (
         <div className="space-y-4">
-          <SettingsCard title="About">
-            <div>
-              <label className="label">Description <span className="font-normal text-gray-400">students see this before they start</span></label>
-              <textarea value={settings.description} onChange={(e) => setField("description", e.target.value)} rows={3} className="input w-full" placeholder="What the test covers, what to bring, any rules…" />
+          {published && meta.link_token ? (
+            <div className="card space-y-4 border-green-200">
+              <div className="flex items-center justify-between">
+                <p className="flex items-center gap-2 font-semibold text-gray-900">
+                  <span className="w-2 h-2 rounded-full bg-green-500" /> Open — students can take it now
+                </p>
+                <button onClick={closeToStudents} disabled={closing} className="btn-ghost text-sm" title="New students can't start it; anyone already in can still hand it in">
+                  {closing ? "Closing…" : "Close it"}
+                </button>
+              </div>
+              <StudentLink title={settings.title} token={meta.link_token} />
             </div>
-          </SettingsCard>
+          ) : (
+            <div className="card text-center py-8">
+              <p className="text-3xl mb-2">📝</p>
+              <p className="text-lg font-semibold text-gray-900">Let students take it on their own</p>
+              <p className="text-sm text-gray-500 mt-1 mb-5 max-w-md mx-auto">
+                They open a link or type a short code, answer at their own pace, and their scores land in Results.
+                {meta.link_token && " It was open before — opening it again keeps the same code."}
+              </p>
+              <button onClick={publish} disabled={!answerable || publishing} className="btn-primary">
+                {publishing ? "Opening…" : "Open it to students"}
+              </button>
+              <p className="text-xs text-gray-400 mt-3">
+                {answerable ? "Check the settings below first — you can change them any time." : "Add a question first."}
+              </p>
+            </div>
+          )}
 
-          <SettingsCard title="Who can take it">
+          {settings.access === "code" && (
+            <SettingsCard title="Access codes">
+              <AccessCodes testId={id} />
+            </SettingsCard>
+          )}
+
+          <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide pt-2">Settings</p>
+<SettingsCard title="Who can take it">
             <Choice value={settings.access} onChange={(v) => setField("access", v)} options={[
               { value: "open", label: "Anyone with the link", hint: "Students enter their name or email" },
               { value: "code", label: "With an access code", hint: "You hand out one code per student" },
@@ -1040,7 +1195,14 @@ export default function TestForm({ testId }: { testId?: string }) {
             </div>
           </SettingsCard>
 
-          <SettingsCard title="Time and attempts">
+<SettingsCard title="Before they start">
+            <div>
+              <label className="label">Instructions <span className="font-normal text-gray-400">shown on the start page</span></label>
+              <textarea value={settings.description} onChange={(e) => setField("description", e.target.value)} rows={3} className="input w-full" placeholder="What the test covers, what to bring, any rules…" />
+            </div>
+          </SettingsCard>
+
+<SettingsCard title="Time and attempts">
             <div className="flex items-center gap-6 flex-wrap">
               <Toggle checked={settings.time_limit_minutes !== ""} onChange={(v) => setField("time_limit_minutes", v ? 30 : "")} label="Time limit" hint="The test submits itself when time runs out" />
               {settings.time_limit_minutes !== "" && (
@@ -1059,7 +1221,7 @@ export default function TestForm({ testId }: { testId?: string }) {
             </div>
           </SettingsCard>
 
-          <SettingsCard title="Question order">
+<SettingsCard title="Question order">
             {drawCount === 0 && (
               <Toggle checked={settings.randomize_questions} onChange={(v) => setField("randomize_questions", v)} label="Shuffle the questions" hint="Each student gets them in a different order" />
             )}
@@ -1081,7 +1243,7 @@ export default function TestForm({ testId }: { testId?: string }) {
             </div>
           </SettingsCard>
 
-          <SettingsCard title="Scoring and feedback">
+<SettingsCard title="Scoring and feedback">
             <div className="flex items-center gap-6 flex-wrap">
               <Toggle checked={settings.passing_score_pct !== ""} onChange={(v) => setField("passing_score_pct", v ? 60 : "")} label="Pass mark" hint="Results show pass or fail" />
               {settings.passing_score_pct !== "" && (
@@ -1108,20 +1270,89 @@ export default function TestForm({ testId }: { testId?: string }) {
               ]} />
             </div>
           </SettingsCard>
+        </div>
+      )}
 
-          <SettingsCard title="Practice app">
-            <Toggle checked={settings.practice_enabled} onChange={(v) => setField("practice_enabled", v)} label="Let students study it in the QuizBuilder app"
-              hint="They scan a QR code (in Share) and practise offline on their phone" />
-          </SettingsCard>
+      {/* Results of students who took it on their own */}
+      {tab === "results" && id && (
+        <TestResults testId={id} title={settings.title} gradeFirst={gradeFirst} onShare={() => setTab("assign")} />
+      )}
+
+      {/* Live game in class */}
+      {tab === "live" && id && (
+        <div className="card text-center py-8">
+          <p className="text-3xl mb-2">🎮</p>
+          <p className="text-lg font-semibold text-gray-900">Play it live in class</p>
+          <p className="text-sm text-gray-500 mt-1 max-w-md mx-auto">
+            You show the questions on the big screen. Students join on their phones with a PIN and race for points.
+            You don&apos;t need to open it to students first.
+          </p>
+          {playable === 0 ? (
+            <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 mt-5 max-w-md mx-auto">
+              Live games use multiple-choice and true/false questions, and this test has none yet.{" "}
+              <button onClick={() => setTab("questions")} className="underline font-semibold">Add one</button>
+            </p>
+          ) : (
+            <>
+              <p className="text-xs text-gray-500 mt-3">
+                {playable === answerable
+                  ? `All ${plural(playable, "question")} will be played.`
+                  : `${playable} of ${answerable} questions will be played — live games skip ones that aren’t multiple choice or true/false.`}
+              </p>
+              <div className="mt-6">
+                <p className="label">Time per question</p>
+                <div className="inline-grid grid-cols-4 gap-2">
+                  {[10, 20, 30, 60].map((sec) => (
+                    <button key={sec} onClick={() => setLiveSeconds(sec)}
+                      className={`px-4 py-2 rounded-lg border-2 text-sm font-semibold transition ${liveSeconds === sec ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 text-gray-600 hover:border-gray-300"}`}>
+                      {sec} s
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button onClick={startLive} disabled={liveBusy} className="btn-primary mt-6">{liveBusy ? "Starting…" : "Start a live game"}</button>
+              <p className="text-xs text-gray-400 mt-2">The lobby opens in a new tab — put that tab on the projector.</p>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Practice app */}
+      {tab === "practice" && id && (
+        <div className="space-y-4">
+          <div className="card">
+            <div className="flex items-start gap-4">
+              <span className="text-3xl">📱</span>
+              <div className="flex-1">
+                <p className="text-lg font-semibold text-gray-900">Study it on the practice app</p>
+                <p className="text-sm text-gray-500 mt-1">
+                  Students download the test to the QuizBuilder app and practise offline as often as they like.
+                  Nothing is scored or sent back to you.
+                </p>
+                <div className="mt-4">
+                  <Toggle checked={settings.practice_enabled} onChange={(v) => setField("practice_enabled", v)}
+                    label="Let students download it to the app" hint="Turn it off any time to stop new downloads" />
+                </div>
+              </div>
+            </div>
+          </div>
+          {settings.practice_enabled && (
+            <SettingsCard title="Get it onto their phones">
+              {saveState === "dirty" || saveState === "saving"
+                ? <p className="text-sm text-gray-400">Saving…</p>
+                : <PracticeQr testId={id} />}
+              <p className="text-xs text-gray-500 border-t border-gray-100 pt-3">
+                No network at school? <button onClick={() => downloadTest("app")} className="text-amber-700 font-semibold hover:underline">Download the file</button> and
+                send it to students; they open it with <strong>Open file</strong> in the app.
+              </p>
+            </SettingsCard>
+          )}
         </div>
       )}
 
       </div>
 
       {preview && id && <TestPreview testId={id} onClose={() => setPreview(false)} />}
-      {share && id && meta.link_token && (
-        <ShareDialog test={{ id, title: settings.title, access: settings.access, link_token: meta.link_token, practice_enabled: settings.practice_enabled }} onClose={() => setShare(false)} />
-      )}
 
       <ShortcutSheet title="Editor" items={[
         { keys: ["N"], label: "Add a question" },

@@ -7,9 +7,15 @@ import { api } from "@/lib/api";
 import { useToast } from "@/components/Toast";
 import { UploadIcon, SkeletonCard, XIcon } from "@/components/ui";
 import TestPreview from "@/components/TestPreview";
-import { ShareDialog } from "@/components/ShareDialog";
+import { Menu, MenuItem, DotsButton, download, slug } from "@/components/Menu";
 import { ShortcutSheet, isTyping } from "@/components/Shortcuts";
 import { plural, timeAgo } from "@/lib/questionTypes";
+
+/*
+ * The tests list. A row only says what the test is and how it's being used;
+ * everything you do with a test happens on its own page, one tab per use
+ * (Assign, Results, Live game, Practice app). Chips on a row jump to that tab.
+ */
 
 type Test = {
   id: string; title: string; description: string | null; access: string;
@@ -18,210 +24,91 @@ type Test = {
   blocks: { questions: any[] }[];
   submitted_count: number; in_progress_count: number; awaiting_review_count: number;
   avg_score_pct: number | null; last_submitted_at: string | null;
+  live_game_count: number; last_live_at: string | null;
 };
 
-type Filter = "all" | "published" | "draft";
+type Filter = "all" | "assigned" | "live" | "practice" | "unused";
+
+const FILTERS: { key: Filter; label: string; match: (t: Test) => boolean }[] = [
+  { key: "all", label: "All", match: () => true },
+  { key: "assigned", label: "📝 Assigned", match: (t) => !!t.published_at || t.submitted_count > 0 },
+  { key: "live", label: "🎮 Live games", match: (t) => t.live_game_count > 0 },
+  { key: "practice", label: "📱 Practice app", match: (t) => t.practice_enabled },
+  { key: "unused", label: "Not used yet", match: (t) => !t.published_at && !t.submitted_count && !t.live_game_count && !t.practice_enabled },
+];
 
 function questionCount(test: Test) {
   return test.blocks.reduce((n, b) => n + b.questions.length, 0);
 }
 
-function accessLabel(access: string) {
-  return access === "open" ? "Anyone with the link" : access === "registered" ? "Signed-in users" : access === "code" ? "Access code" : access;
-}
-
-function slug(title: string) {
-  return title.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 30);
-}
-
-function download(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; a.click();
-  URL.revokeObjectURL(url);
-}
-
-// ── Menus ─────────────────────────────────────────────────────────────────────
-
-function Menu({ button, children, width = "w-56" }: { button: (open: boolean) => React.ReactNode; children: React.ReactNode; width?: string }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    function handle(e: MouseEvent) { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); }
-    document.addEventListener("mousedown", handle);
-    return () => document.removeEventListener("mousedown", handle);
-  }, []);
-  return (
-    <div className="relative" ref={ref}>
-      <div onClick={() => setOpen((o) => !o)}>{button(open)}</div>
-      {open && (
-        <div className={`absolute right-0 top-10 z-20 ${width} bg-white border border-gray-200 rounded-xl shadow-lg py-1`} onClick={() => setOpen(false)}>
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MenuItem({ onClick, href, target, label, hint, danger, disabled }: {
-  onClick?: () => void; href?: string; target?: string;
-  label: string; hint?: string; danger?: boolean; disabled?: boolean;
-}) {
-  const cls = `flex w-full items-center justify-between gap-3 px-4 py-2 text-sm text-left transition-colors ${
-    danger ? "text-red-600 hover:bg-red-50" : disabled ? "text-gray-300 cursor-not-allowed" : "text-gray-700 hover:bg-gray-50"
-  }`;
-  const body = <><span>{label}</span>{hint && <span className="text-xs text-gray-400">{hint}</span>}</>;
-  if (href) return <a href={href} target={target} rel="noopener noreferrer" className={cls}>{body}</a>;
-  return <button onClick={disabled ? undefined : onClick} className={cls} disabled={disabled}>{body}</button>;
-}
-
-function DotsButton() {
-  return (
-    <button className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors" aria-label="More actions">
-      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-        <circle cx="10" cy="4" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="10" cy="16" r="1.5" />
-      </svg>
-    </button>
-  );
-}
-
-// ── Live game launcher ────────────────────────────────────────────────────────
-
-function LiveDialog({ test, onClose }: { test: Test; onClose: () => void }) {
-  const toast = useToast();
-  const [seconds, setSeconds] = useState(20);
-  const [busy, setBusy] = useState(false);
-  async function launch() {
-    setBusy(true);
-    // Open the tab synchronously so the popup blocker allows it, then point it at the game.
-    const tab = window.open("about:blank", "_blank");
-    try {
-      const res = await api.post("/live/games", { test_id: test.id, time_limit_seconds: seconds });
-      const url = `/live/${res.data.game_id}/host`;
-      if (tab) tab.location.href = url; else window.location.href = url;
-      onClose();
-    } catch (e: any) {
-      tab?.close();
-      toast(e?.response?.data?.detail ?? "Could not start the live game", "error");
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-6 space-y-5" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between">
-          <div>
-            <h2 className="text-lg font-bold text-gray-900">Play live in class</h2>
-            <p className="text-sm text-gray-500">{test.title}</p>
-          </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100" aria-label="Close"><XIcon /></button>
-        </div>
-        <p className="text-sm text-gray-600">
-          You show the questions on the big screen; students answer on their phones and race for points.
-          Only multiple-choice and true/false questions are played.
-        </p>
-        <div>
-          <p className="label">Time per question</p>
-          <div className="grid grid-cols-4 gap-2">
-            {[10, 20, 30, 60].map((s) => (
-              <button key={s} onClick={() => setSeconds(s)}
-                className={`py-2 rounded-lg border-2 text-sm font-semibold transition ${seconds === s ? "border-amber-500 bg-amber-50 text-amber-700" : "border-gray-200 text-gray-600 hover:border-gray-300"}`}>
-                {s} s
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="flex justify-end gap-3">
-          <button onClick={onClose} className="btn-ghost">Cancel</button>
-          <button onClick={launch} disabled={busy} className="btn-primary">{busy ? "Starting…" : "Open the lobby"}</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ── Row ───────────────────────────────────────────────────────────────────────
 
-function TestRow({ t, onPublish, onShare, onPreview, onLive, onClone, onExport, onAppBundle, onDelete, busy }: {
-  t: Test; busy: boolean;
-  onPublish: () => void; onShare: () => void; onPreview: () => void; onLive: () => void;
-  onClone: () => void; onExport: () => void; onAppBundle: () => void; onDelete: () => void;
+function Chip({ href, tone, children, title }: { href: string; tone: "green" | "gray" | "amber" | "blue" | "violet" | "indigo"; children: React.ReactNode; title?: string }) {
+  const tones = {
+    green: "bg-green-50 text-green-800 hover:bg-green-100",
+    gray: "bg-gray-100 text-gray-600 hover:bg-gray-200",
+    amber: "bg-amber-100 text-amber-800 hover:bg-amber-200 font-semibold",
+    blue: "bg-blue-50 text-blue-700 hover:bg-blue-100",
+    violet: "bg-violet-50 text-violet-700 hover:bg-violet-100",
+    indigo: "bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
+  };
+  return (
+    <Link href={href} title={title} onClick={(e) => e.stopPropagation()}
+      className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full transition ${tones[tone]}`}>
+      {children}
+    </Link>
+  );
+}
+
+function TestRow({ t, onOpen, onPreview, onClone, onExport, onDelete }: {
+  t: Test; onOpen: () => void; onPreview: () => void; onClone: () => void; onExport: () => void; onDelete: () => void;
 }) {
   const qCount = questionCount(t);
-  const published = !!t.published_at;
+  const base = `/tests/${t.id}`;
+  const used = !!t.published_at || t.submitted_count > 0 || t.live_game_count > 0 || t.practice_enabled;
 
   return (
-    <div className="card flex items-center gap-4 hover:border-gray-300 transition-colors">
+    <div onClick={onOpen} role="link" tabIndex={0}
+      onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) onOpen(); }}
+      className="card flex items-center gap-4 cursor-pointer hover:border-amber-300 hover:shadow-sm transition focus:outline-none focus:ring-2 focus:ring-amber-300">
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Link href={`/tests/${t.id}`} className="font-semibold text-gray-900 hover:text-amber-600 truncate">{t.title}</Link>
-          {published
-            ? <span className="text-[11px] bg-green-100 text-green-700 px-2 py-0.5 rounded-full font-semibold">Published</span>
-            : <span className="text-[11px] bg-gray-100 text-gray-500 px-2 py-0.5 rounded-full font-semibold">Draft</span>}
-          {published && t.link_token && (
-            <button onClick={onShare} title="Share this test" className="font-mono text-xs font-bold tracking-wider text-amber-600 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-md">
-              {t.link_token}
-            </button>
-          )}
-          {t.practice_enabled && <span className="text-[11px] bg-indigo-50 text-indigo-600 px-2 py-0.5 rounded-full font-medium">📱 Practice app</span>}
-        </div>
-        <p className="text-xs text-gray-400 mt-1 flex items-center gap-1.5 flex-wrap">
-          <span>
-            {t.draw_count
-              ? `${t.draw_count} random section${t.draw_count === 1 ? "" : "s"} from ${plural(t.blocks.length, "section")}`
-              : plural(qCount, "question")}
-          </span>
-          <span>·</span><span>{accessLabel(t.access)}</span>
-          {t.time_limit_minutes ? <><span>·</span><span>{t.time_limit_minutes} min</span></> : null}
+        <p className="font-semibold text-gray-900 truncate">{t.title}</p>
+        <p className="text-xs text-gray-400 mt-0.5">
+          {qCount === 0 ? <span className="text-amber-700">No questions yet</span>
+            : t.draw_count ? `${t.draw_count} random section${t.draw_count === 1 ? "" : "s"} from ${plural(t.blocks.length, "section")}`
+            : plural(qCount, "question")}
         </p>
-        {(t.submitted_count > 0 || t.in_progress_count > 0 || t.awaiting_review_count > 0) && (
-          <p className="text-xs mt-1.5 flex items-center gap-3 flex-wrap">
-            {t.submitted_count > 0 && (
-              <Link href={`/results?test_id=${t.id}`} className="text-gray-600 hover:text-gray-900">
-                <strong className="font-semibold">{t.submitted_count}</strong> submitted
-                {t.avg_score_pct !== null && <> · avg <strong className="font-semibold">{t.avg_score_pct}%</strong></>}
-                {t.last_submitted_at && <span className="text-gray-400"> · last {timeAgo(t.last_submitted_at)}</span>}
-              </Link>
-            )}
-            {t.in_progress_count > 0 && (
-              <span className="text-blue-600 flex items-center gap-1">
-                <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />{t.in_progress_count} taking it now
-              </span>
-            )}
-            {t.awaiting_review_count > 0 && (
-              <Link href={`/results?test_id=${t.id}&grade=1`} className="text-amber-700 bg-amber-50 hover:bg-amber-100 px-2 py-0.5 rounded-full font-semibold">
-                ✎ {t.awaiting_review_count} to grade
-              </Link>
-            )}
-          </p>
-        )}
+        <div className="flex items-center gap-1.5 flex-wrap mt-2">
+          {t.awaiting_review_count > 0 && (
+            <Chip href={`${base}?tab=results&grade=1`} tone="amber">✎ {t.awaiting_review_count} to grade</Chip>
+          )}
+          {(t.published_at || t.submitted_count > 0) && (
+            <Chip href={`${base}?tab=${t.submitted_count ? "results" : "assign"}`} tone={t.published_at ? "green" : "gray"}
+              title={t.published_at ? `Open to students · code ${t.link_token}` : "Closed to new students"}>
+              📝 {t.published_at ? "Assigned" : "Closed"}
+              {t.submitted_count > 0 && <> · {t.submitted_count} handed in{t.avg_score_pct !== null && <> · avg {t.avg_score_pct}%</>}</>}
+            </Chip>
+          )}
+          {t.in_progress_count > 0 && (
+            <Chip href={`${base}?tab=results`} tone="blue">
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />{t.in_progress_count} taking it now
+            </Chip>
+          )}
+          {t.live_game_count > 0 && (
+            <Chip href={`${base}?tab=live`} tone="violet" title={t.last_live_at ? `Last played ${timeAgo(t.last_live_at)}` : undefined}>
+              🎮 Played live {t.live_game_count === 1 ? "once" : `${t.live_game_count}×`}
+            </Chip>
+          )}
+          {t.practice_enabled && <Chip href={`${base}?tab=practice`} tone="indigo">📱 On the practice app</Chip>}
+          {!used && qCount > 0 && <span className="text-xs text-gray-400">Not used yet</span>}
+        </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
-        {/* One main action per state: empty → add questions, draft → publish, published → share */}
-        {qCount === 0 ? (
-          <Link href={`/tests/${t.id}`} className="btn-primary">Add questions</Link>
-        ) : !published ? (
-          <>
-            <Link href={`/tests/${t.id}`} className="btn-outline">Edit</Link>
-            <button onClick={onPublish} disabled={busy} className="btn-primary">{busy ? "Publishing…" : "Publish"}</button>
-          </>
-        ) : (
-          <>
-            <Link href={`/tests/${t.id}`} className="btn-outline">Edit</Link>
-            <Link href={`/results?test_id=${t.id}`} className="btn-outline">Results</Link>
-            <button onClick={onShare} className="btn-primary">Share</button>
-          </>
-        )}
+      <div onClick={(e) => e.stopPropagation()} className="shrink-0">
         <Menu button={() => <DotsButton />}>
-          <MenuItem onClick={onPreview} label="Preview" hint="see it as a student" />
-          {published && <MenuItem onClick={onLive} label="Play live in class" />}
-          {published && t.link_token && <MenuItem href={`/take/${t.link_token}`} target="_blank" label="Open the student page" />}
-          {!published && qCount > 0 && <MenuItem href={`/results?test_id=${t.id}`} label="Results" />}
-          <div className="border-t border-gray-100 my-1" />
+          <MenuItem onClick={onPreview} label="Preview" hint="see it as a student" disabled={!qCount} />
           <MenuItem onClick={onClone} label="Duplicate" />
           <MenuItem onClick={onExport} label="Download a backup" hint=".json / .zip" />
-          {t.practice_enabled && <MenuItem onClick={onAppBundle} label="Download for the app" />}
           <div className="border-t border-gray-100 my-1" />
           <MenuItem onClick={onDelete} label="Delete" danger />
         </Menu>
@@ -243,9 +130,6 @@ export default function TestsPage() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [previewId, setPreviewId] = useState<string | null>(null);
-  const [shareTest, setShareTest] = useState<Test | null>(null);
-  const [liveTest, setLiveTest] = useState<Test | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -269,18 +153,6 @@ export default function TestsPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [router]);
-
-  async function handlePublish(t: Test) {
-    setBusyId(t.id);
-    try {
-      await api.post(`/tests/${t.id}/publish`);
-      const fresh: Test[] = (await api.get("/tests")).data;
-      setTests(fresh);
-      const pub = fresh.find((x) => x.id === t.id);
-      toast("Published — students can take it now", "success", pub ? { action: { label: "Share", run: () => setShareTest(pub) } } : undefined);
-    } catch (e: any) { toast(e?.response?.data?.detail ?? "Could not publish", "error"); }
-    finally { setBusyId(null); }
-  }
 
   async function handleDelete(t: Test) {
     setTests((list) => list.filter((x) => x.id !== t.id));
@@ -306,12 +178,12 @@ export default function TestsPage() {
     catch (e: any) { toast(e?.response?.data?.detail ?? "Could not duplicate", "error"); }
   }
 
-  async function handleExport(t: Test, what: "backup" | "app") {
+  async function handleExport(t: Test) {
     try {
       const res = await api.get(`/tests/${t.id}/export`, { responseType: "blob" });
       const isZip = res.headers["content-type"]?.includes("zip");
       download(res.data, `quizbuilder_${slug(t.title)}.${isZip ? "zip" : "json"}`);
-      toast(what === "app" ? "Downloaded — open it in the app to study offline" : "Backup downloaded");
+      toast("Backup downloaded");
     } catch { toast("Download failed", "error"); }
   }
 
@@ -354,14 +226,10 @@ export default function TestsPage() {
     files.reduce((p, f) => p.then(() => importFile(f)), Promise.resolve());
   }
 
-  const counts = {
-    all: tests.length,
-    published: tests.filter((t) => t.published_at).length,
-    draft: tests.filter((t) => !t.published_at).length,
-  };
+  const counts = Object.fromEntries(FILTERS.map((f) => [f.key, tests.filter(f.match).length])) as Record<Filter, number>;
   const toGrade = tests.reduce((n, t) => n + (t.awaiting_review_count || 0), 0);
   const filtered = tests
-    .filter((t) => filter === "all" || (filter === "published" ? !!t.published_at : !t.published_at))
+    .filter(FILTERS.find((f) => f.key === filter)!.match)
     .filter((t) => !search || t.title.toLowerCase().includes(search.toLowerCase()));
 
   return (
@@ -405,11 +273,11 @@ export default function TestsPage() {
       {!loading && tests.length > 0 && (
         <div className="flex items-center gap-3 mb-4">
           <div className="flex bg-white border border-gray-200 rounded-lg p-0.5">
-            {(["all", "published", "draft"] as Filter[]).map((f) => (
-              <button key={f} onClick={() => setFilter(f)}
-                className={`px-3 py-1 rounded-md text-sm font-medium transition ${filter === f ? "bg-gray-900 text-white" : "text-gray-500 hover:text-gray-800"}`}>
-                {f === "all" ? "All" : f === "published" ? "Published" : "Drafts"}
-                <span className={`ml-1.5 text-xs ${filter === f ? "text-gray-300" : "text-gray-400"}`}>{counts[f]}</span>
+            {FILTERS.filter((f) => f.key === "all" || counts[f.key] > 0 || filter === f.key).map((f) => (
+              <button key={f.key} onClick={() => setFilter(f.key)}
+                className={`px-3 py-1 rounded-md text-sm font-medium whitespace-nowrap transition ${filter === f.key ? "bg-gray-900 text-white" : "text-gray-500 hover:text-gray-800"}`}>
+                {f.label}
+                <span className={`ml-1.5 text-xs ${filter === f.key ? "text-gray-300" : "text-gray-400"}`}>{counts[f.key]}</span>
               </button>
             ))}
           </div>
@@ -445,7 +313,7 @@ export default function TestsPage() {
 
       {!loading && tests.length > 0 && filtered.length === 0 && (
         <div className="text-center py-10 text-sm text-gray-500">
-          No {filter === "all" ? "" : filter === "published" ? "published " : "draft "}tests{search && <> match &ldquo;{search}&rdquo;</>}.{" "}
+          No tests {filter !== "all" && <>in “{FILTERS.find((f) => f.key === filter)!.label}” </>}{search && <>match &ldquo;{search}&rdquo;</>}.{" "}
           <button className="text-amber-600 font-medium hover:underline" onClick={() => { setSearch(""); setFilter("all"); }}>Show all tests</button>
         </div>
       )}
@@ -454,14 +322,11 @@ export default function TestsPage() {
         <div className="space-y-2.5">
           {filtered.map((t) => (
             <TestRow
-              key={t.id} t={t} busy={busyId === t.id}
-              onPublish={() => handlePublish(t)}
-              onShare={() => setShareTest(t)}
+              key={t.id} t={t}
+              onOpen={() => router.push(`/tests/${t.id}`)}
               onPreview={() => setPreviewId(t.id)}
-              onLive={() => setLiveTest(t)}
               onClone={() => handleClone(t)}
-              onExport={() => handleExport(t, "backup")}
-              onAppBundle={() => handleExport(t, "app")}
+              onExport={() => handleExport(t)}
               onDelete={() => handleDelete(t)}
             />
           ))}
@@ -479,8 +344,6 @@ export default function TestsPage() {
       )}
 
       {previewId && <TestPreview testId={previewId} onClose={() => setPreviewId(null)} />}
-      {shareTest && <ShareDialog test={shareTest} onClose={() => setShareTest(null)} />}
-      {liveTest && <LiveDialog test={liveTest} onClose={() => setLiveTest(null)} />}
 
       <ShortcutSheet title="Tests" items={[
         { keys: ["N"], label: "New test" },

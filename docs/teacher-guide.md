@@ -14,38 +14,50 @@ How to make a test, get it to students, and see how they did.
 
 ### Sections
 
-**＋ Add section** groups questions. A section can have a title and a shared reading text, audio or video shown above every question in it. Sections are also what **Give each student a random selection** picks from (Settings → Question order).
-
-### Settings
-
-The **Settings** tab, in plain words:
-
-| Card | What it decides |
-|---|---|
-| About | The description students read before starting |
-| Who can take it | Anyone with the link · with an access code · signed-in users only; optional opening and closing times |
-| Time and attempts | Time limit (the test hands itself in when time runs out); more than one attempt |
-| Question order | Shuffle questions, shuffle answer choices, random selection of sections |
-| Scoring and feedback | Pass mark, whether students see their score, when they see the right answers, how checkbox questions score |
-| Practice app | Let students download the test to the QuizBuilder phone app and practise offline |
+**＋ Add section** groups questions. A section can have a title and a shared reading text, audio or video shown above every question in it. Sections are also what **Give each student a random selection** picks from (Assign → Question order).
 
 **Preview** shows the test as a student sees it, with the right answers highlighted.
 
-## 2. Publish and share
+## 2. Choose how to use it
 
-**Publish** makes the test available and gives it a short code (e.g. `TZWPVB`). Then **Share**:
+A test is a set of questions; you can use the same questions in more than one way. Each way has its own tab on the test's page, with only the buttons and settings it needs. Under the questions, **Ready? Pick how you'll use it** takes you to them.
+
+| Tab | What it's for |
+|---|---|
+| **📝 Assign** | Students take it on their own and get a score |
+| **📊 Results** | Scores of students who took it, and grading |
+| **🎮 Live game** | Play it in class on the big screen |
+| **📱 Practice app** | Students study it offline on their phones |
+
+### 📝 Assign — students take it on their own
+
+**Open it to students** gives the test a short code (e.g. `TZWPVB`). The tab then shows:
 
 - **Test code** — students open `your-server/join` and type it.
 - **Direct link** — paste it in your class chat or email.
 - **QR code** — **Show big** fills the screen for a projector.
-- **Access codes** (if the test needs them) — make one per student and copy them all at once.
-- **Practice app** (if turned on) — a QR code the phone app scans.
 
-If the links say `localhost`, set the address students use in **Settings** first.
+**Close it** stops new students from starting (anyone already in can still hand it in). Opening it again keeps the same code.
 
-### Play live in class
+The settings below are only about taking it on your own:
 
-From a published test's **⋯** menu: **Play live in class**. Choose the time per question and open the lobby on the big screen; students join with the PIN on their phones. Only multiple-choice and true/false questions are played.
+| Card | What it decides |
+|---|---|
+| Who can take it | Anyone with the link · with an access code · signed-in users only; optional opening and closing times. With access codes, an **Access codes** card appears to make one per student |
+| Before they start | Instructions shown on the start page |
+| Time and attempts | Time limit (the test hands itself in when time runs out); more than one attempt |
+| Question order | Shuffle questions, shuffle answer choices, random selection of sections |
+| Scoring and feedback | Pass mark, whether students see their score, when they see the right answers, how checkbox questions score |
+
+If the links say `localhost`, set the address students use in **Settings** (sidebar) first.
+
+### 🎮 Live game — play it in class
+
+No need to open the test to students first. Pick the time per question and **Start a live game**; the lobby opens in a new tab for the projector, and students join with the PIN on their phones. Only multiple-choice and true/false questions are played — the tab tells you how many that is.
+
+### 📱 Practice app — study offline
+
+Turn on **Let students download it to the app**. Students scan the QR code with **Scan QR** in the QuizBuilder app and practise offline; nothing is scored or sent back. No network at school? **Download the file** and send it to them instead.
 
 ## 3. While students take it
 
@@ -55,9 +67,9 @@ They can answer with the keyboard: **A–D** or **1–4** to choose, **T/F** for
 
 ## 4. Results and grading
 
-The Tests page shows, for every test, how many handed in, the average and who is taking it right now. A **✎ to grade** link appears when essays (or short answers with no accepted answer) are waiting.
+On the **Tests** page each test shows how it's being used: **📝 Assigned** with how many handed in and the average, **🎮 Played live**, **📱 On the practice app**, and **✎ to grade** when essays (or short answers with no accepted answer) are waiting. Click one of those to jump straight to that tab; the filters above the list show only tests used one way.
 
-**Results → a test**:
+A test's **📊 Results** tab (the sidebar's **Results** lists every test with attempts):
 
 - **Students** — everyone's score. Filter to **To grade**, click a student and give points to each open answer (pick 0, 1, 2, …), with an optional comment. **J / K** move to the next / previous student. When every answer is graded, the score and pass/fail are final. **Change points** overrides any automatic score.
 - **Questions** — how each question went. One that most students got wrong may be unclear.

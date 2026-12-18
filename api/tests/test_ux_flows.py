@@ -139,3 +139,34 @@ async def test_delete_then_restore(client: AsyncClient, admin_token: str):
     assert restored.status_code == 200
     assert any(t["id"] == test["id"] for t in (await client.get("/api/v1/tests", headers=auth(admin_token))).json())
     assert (await client.post(f"/api/v1/tests/{test['id']}/restore", headers=auth(admin_token))).status_code == 404
+
+
+async def test_close_and_reopen_keeps_the_code(client: AsyncClient, admin_token: str):
+    q = await create_question(client, admin_token, options=[{"id": "a", "text": "x"}, {"id": "b", "text": "y"}], correct_answer="a")
+    test = await create_and_publish_test(client, admin_token, block(q["id"]))
+    started = await start(client, test["link_token"])
+
+    closed = (await client.post(f"/api/v1/tests/{test['id']}/unpublish", headers=auth(admin_token))).json()
+    assert closed["published_at"] is None and closed["link_token"] == test["link_token"]
+    assert (await client.post(f"/api/v1/sessions/take/{test['link_token']}", json={"taker_email": "Late"})).status_code == 404
+
+    # Someone who had already started can still hand it in
+    await client.put(f"/api/v1/sessions/{started['id']}/answers/{q['id']}", json={"value": {"selected": "a"}})
+    assert (await client.post(f"/api/v1/sessions/{started['id']}/submit")).status_code == 200
+
+    reopened = (await client.post(f"/api/v1/tests/{test['id']}/publish", headers=auth(admin_token))).json()
+    assert reopened["link_token"] == test["link_token"]
+
+
+async def test_list_counts_live_games_that_started(client: AsyncClient, admin_token: str):
+    q = await create_question(client, admin_token, options=[{"id": "a", "text": "x"}, {"id": "b", "text": "y"}], correct_answer="a")
+    resp = await client.post("/api/v1/tests", json={"title": "Game only", "blocks": block(q["id"])}, headers=auth(admin_token))
+    test_id = resp.json()["id"]  # never published: live games don't need it
+
+    played = (await client.post("/api/v1/live/games", json={"test_id": test_id}, headers=auth(admin_token))).json()
+    await client.post("/api/v1/live/games", json={"test_id": test_id}, headers=auth(admin_token))  # left in the lobby
+    await client.post(f"/api/v1/live/games/{played['game_id']}/next", headers=auth(admin_token))
+
+    row = next(t for t in (await client.get("/api/v1/tests", headers=auth(admin_token))).json() if t["id"] == test_id)
+    assert row["live_game_count"] == 1 and row["last_live_at"]
+    assert row["published_at"] is None

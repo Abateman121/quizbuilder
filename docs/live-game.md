@@ -47,8 +47,8 @@ Points are calculated server-side using the server-recorded receive time — cli
 
 ## Launching from the Web UI
 
-1. Go to **Tests**, open a published test's **⋯** menu and click **Play live in class**.
-2. Choose the time per question (10, 20, 30 or 60 seconds) and click **Open the lobby**. The host screen opens in a new tab.
+1. Open the test from **Tests** and go to its **🎮 Live game** tab. The test doesn't need to be open to students.
+2. Choose the time per question (10, 20, 30 or 60 seconds) and click **Start a live game**. The host screen opens in a new tab.
 3. The lobby shows the 6-digit PIN and a QR code side by side. Players scan the code, or open `/live-join` and type the PIN. **⛶ Full screen** (or **F**) fills the projector.
 4. When players have joined, click **Start the game** — or press **Space**.
 5. A question closes by itself when time is up or every player has answered; **Show the answer** closes it early. Players' phones show whether they were right and which answer they picked.

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.3.0 — 2026-12-18
+
+Tests were too packed: every row carried Edit, Results, Share, Publish and a long menu, and the settings for every way of using a test sat on one page. Now a test is made once and each way of using it has its own place.
+
+### A test's page: one tab per use
+- **Questions · 📝 Assign · 📊 Results · 🎮 Live game · 📱 Practice app.** Each tab holds only the buttons and settings for that use. The tab is in the address (`?tab=assign`), so links can go straight to it.
+- **Assign** — **Open it to students** gives the code, link and QR right on the page (no dialog); **Close it** stops new students (with Undo) and keeps the same code for next time. Only the settings for taking it on your own live here (who, instructions, time and attempts, question order, scoring), plus access codes when the test uses them.
+- **Results** — the students, grading and question stats moved here from the Results page. The sidebar's **Results** is now the list of every test with attempts; old `/results?test_id=…` links forward to the tab.
+- **Live game** — starts straight from the tab, without publishing first, and says how many questions will be played.
+- **Practice app** — the on/off switch, the QR code with three steps for students, and **Download the file** for classes without network.
+- Under the questions, **Ready? Pick how you'll use it** points a newcomer to the three uses.
+- The header keeps only the title, the save status, **Preview** and a ⋮ menu (Duplicate, Download a backup, Delete with Undo).
+
+### Tests list
+- A row is the title, the question count and chips saying how it's used: **✎ to grade**, **📝 Assigned · handed in · average**, **● taking it now**, **🎮 Played live 2×**, **📱 On the practice app** — or *Not used yet*. Click the row to open the test; click a chip to jump to that tab.
+- Filters by use instead of Published / Drafts: **All · 📝 Assigned · 🎮 Live games · 📱 Practice app · Not used yet** (empty ones are hidden).
+- The row ⋮ menu is down to Preview, Duplicate, Download a backup and Delete.
+
+### API
+- `POST /tests/{id}/unpublish` closes a test to new students and keeps its code.
+- The test list includes `live_game_count` and `last_live_at`.
+
+### Fixes
+- Sign-in: a wrong password now says so instead of silently reloading the page.
+- The web container's health check passes, and image errors in its log are gone.
+
 ## 0.2.0 — 2026-12-17
 
 A pass over the whole app for teachers and students, following the project's UX principles.

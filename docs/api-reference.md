@@ -109,7 +109,7 @@ Response: `{"created": 12, "question_ids": ["...", ...]}`
 All endpoints require `admin` or `manager` role.
 
 ### `GET /tests`
-List all tests (excludes deleted). Each test also carries its activity: `submitted_count`, `in_progress_count`, `awaiting_review_count`, `avg_score_pct`, `last_submitted_at`.
+List all tests (excludes deleted). Each test also carries its activity: `submitted_count`, `in_progress_count`, `awaiting_review_count`, `avg_score_pct`, `last_submitted_at`, and `live_game_count` / `last_live_at` (live games that got past the lobby).
 
 ### `GET /tests/{id}`
 Get test details including all blocks and embedded question data.
@@ -142,7 +142,10 @@ Create a test.
 Update a test. Replaces all blocks atomically.
 
 ### `POST /tests/{id}/publish`
-Generate a `link_token` and set `published_at`. The test becomes accessible to takers. Requires at least one question.
+Generate a `link_token` (or keep the existing one) and set `published_at`. The test becomes accessible to takers. Requires at least one question. Live games and the practice bundle don't need it.
+
+### `POST /tests/{id}/unpublish`
+Clear `published_at`: new takers can't start it (`/sessions/take/{code}` returns 404), but attempts already started can still be submitted. The `link_token` is kept, so publishing again hands out the same code.
 
 ### `DELETE /tests/{id}`
 Soft-delete a test. Requires `admin` role.
