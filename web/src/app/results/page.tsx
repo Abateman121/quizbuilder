@@ -41,7 +41,7 @@ function ResultsInner() {
   return (
     <div className="max-w-5xl">
       <div className="mb-5">
-        <h1 className="text-2xl font-bold text-gray-900">Results</h1>
+        <h1 className="page-title">Results</h1>
         <p className="text-sm text-gray-500">Every test students have taken on their own. Click one to see its students and grade answers.</p>
       </div>
 

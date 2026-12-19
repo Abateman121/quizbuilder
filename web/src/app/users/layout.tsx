@@ -1,4 +1,4 @@
 import NavSidebar from "@/components/NavSidebar";
 export default function L({ children }: { children: React.ReactNode }) {
-  return <div className="flex min-h-screen"><NavSidebar /><main className="flex-1 p-8 bg-gray-50">{children}</main></div>;
+  return <div className="flex min-h-screen"><NavSidebar /><main className="flex-1 min-w-0 px-10 py-8">{children}</main></div>;
 }

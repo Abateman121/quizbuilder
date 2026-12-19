@@ -56,17 +56,17 @@ function LiveJoinInner() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-900 px-4">
+    <div className="min-h-screen flex flex-col items-center justify-center stage px-4">
       <div className="w-full max-w-sm space-y-6">
         <div className="flex items-center justify-center gap-2">
-          <Image src="/icon-64.png" alt="QuizBuilder" width={36} height={36} />
-          <span className="text-2xl font-bold text-amber-400">QuizBuilder Live</span>
+          <Image src="/icon-64.png" alt="QuizBuilder" width={36} height={36} className="rounded-lg shadow-glow" />
+          <span className="font-display text-2xl font-bold text-white">Quiz<span className="text-honey">Builder</span> <span className="text-white/50 font-medium">Live</span></span>
         </div>
 
-        <div className="bg-white/10 rounded-2xl p-8 text-white">
+        <div className="bg-white/[0.07] backdrop-blur-md border border-white/10 shadow-2xl rounded-3xl p-8 text-white">
           {step === "pin" ? (
             <>
-              <h1 className="text-xl font-bold text-center mb-1">Enter Game PIN</h1>
+              <h1 className="font-display text-2xl font-bold text-center mb-1">Enter Game PIN</h1>
               <p className="text-gray-400 text-sm text-center mb-6">Ask your host for the 6-digit PIN.</p>
               <form onSubmit={handlePinSubmit} className="space-y-4">
                 <input
@@ -77,7 +77,7 @@ function LiveJoinInner() {
                   autoFocus
                   autoComplete="off"
                   inputMode="numeric"
-                  className="w-full text-center text-4xl font-black tracking-[0.3em] font-mono text-amber-400
+                  className="w-full text-center text-4xl font-display font-extrabold tracking-[0.3em] text-amber-300
                              bg-white/10 border-2 border-white/20 rounded-xl px-4 py-4
                              focus:outline-none focus:border-amber-400 placeholder-white/20"
                 />
@@ -85,7 +85,7 @@ function LiveJoinInner() {
                 <button
                   type="submit"
                   disabled={pin.length !== 6}
-                  className="w-full py-3 rounded-xl font-bold text-base bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
+                  className="w-full py-3 rounded-xl font-bold text-base text-white shadow-glow hover:brightness-110 [background-image:var(--honey)] disabled:opacity-40 transition"
                 >
                   Continue →
                 </button>
@@ -93,7 +93,7 @@ function LiveJoinInner() {
             </>
           ) : (
             <>
-              <h1 className="text-xl font-bold text-center mb-1">Choose a Nickname</h1>
+              <h1 className="font-display text-2xl font-bold text-center mb-1">Choose a Nickname</h1>
               <p className="text-gray-400 text-sm text-center mb-6">PIN: <span className="font-mono text-amber-400 font-bold tracking-widest">{pin}</span></p>
               <form onSubmit={handleJoin} className="space-y-4">
                 <input
@@ -111,7 +111,7 @@ function LiveJoinInner() {
                 <button
                   type="submit"
                   disabled={loading || !nickname.trim()}
-                  className="w-full py-3 rounded-xl font-bold text-base bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
+                  className="w-full py-3 rounded-xl font-bold text-base text-white shadow-glow hover:brightness-110 [background-image:var(--honey)] disabled:opacity-40 transition"
                 >
                   {loading ? "Joining…" : "Join Game →"}
                 </button>

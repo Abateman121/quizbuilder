@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 — 2026-12-18
+
+A new look: **honey & ink**. QuizBuilder now has its own identity instead of stock grey.
+
+- **Theme.** Warm neutrals with honey-gold accents, a faint honeycomb texture, soft shadows, and a display font (Bricolage Grotesque) for titles and questions. Codes and links use JetBrains Mono. One drawn icon set replaces the emoji.
+- **Dark sidebar** with a glowing marker on the current page.
+- **Sign-in** is split: a dark stage with floating sample cards (a question, a live PIN, a score) beside the form.
+- **Tests list.** Each test gets its own colour tile, the rows lift on hover, and the "answers to grade" notice is a honey banner with **Grade now**.
+- **A test's page.** Bigger title, icon tabs with a honey underline, and Overview cards with coloured icon tiles (honey = share, iris = live game, lagoon = practice app).
+- **Students.** Questions in large type, each answer letter in its own colour until picked, a honey progress bar, a review grid, and a score ring that fills up. A score of 80% or more gets confetti.
+- **Live game.** Dark stage with drifting glows, a big honey PIN, players popping in, a glowing countdown, and QuizBuilder's own answer colours: honey, lagoon, iris and coral (no longer red, blue, yellow and green).
+- Motion respects the system's "reduce motion" setting.
+- README now shows screenshots.
+
 ## 0.3.1 — 2026-12-18
 
 - **Opening a test is safe in front of the class.** A test now opens on a new **◎ Overview** tab: how it's used (open to students and its code, handed in, live games, practice app), a **Grade now** banner when answers wait, and one button per use. It never shows the questions or answers; those stay on the **Questions** tab. A test with no questions yet still opens on Questions.

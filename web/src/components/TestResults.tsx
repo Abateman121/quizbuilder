@@ -32,7 +32,7 @@ const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const who = (a: { taker_email: string | null }) => a.taker_email || "Anonymous";
 
 function StatusBadge({ a }: { a: Attempt }) {
-  if (a.status === "active") return <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-full">Taking it now</span>;
+  if (a.status === "active") return <span className="text-[11px] font-semibold text-sky-700 bg-sky-50 px-2 py-0.5 rounded-full">Taking it now</span>;
   if (a.status === "expired") return <span className="text-[11px] font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">Ran out of time</span>;
   if (a.review_status === "awaiting_review") return <span className="text-[11px] font-semibold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-full">✎ To grade</span>;
   if (a.review_status === "reviewed") return <span className="text-[11px] font-semibold text-green-700 bg-green-50 px-2 py-0.5 rounded-full">Graded</span>;
@@ -271,10 +271,11 @@ export default function TestResults({ testId, title, gradeFirst = false, onShare
           ["Average", avg !== null ? `${avg}%` : "—", scored.length < submitted.length ? `${submitted.length - scored.length} not scored yet` : ""],
           ["Passed", passRate !== null ? `${passRate}%` : "—", passRate === null ? "no pass mark set" : `${judged.filter((a) => a.passed).length} of ${judged.length}`],
           ["To grade", String(toGrade), toGrade ? "open answers waiting" : "all graded"],
-        ].map(([label, value, sub]) => (
-          <div key={label} className={`card py-3 ${label === "To grade" && toGrade ? "border-amber-300 bg-amber-50" : ""}`}>
-            <p className="text-xs text-gray-500">{label}</p>
-            <p className="text-2xl font-black text-gray-900 tabular-nums">{value}</p>
+        ].map(([label, value, sub], i) => (
+          <div key={label} style={{ ["--i" as any]: i }} className={`rise card relative overflow-hidden py-3.5 ${label === "To grade" && toGrade ? "!border-amber-300 bg-amber-50" : ""}`}>
+            <span className={`absolute left-0 top-3 bottom-3 w-1 rounded-r-full ${["tile-honey", "tile-iris", "tile-leaf", "tile-coral"][i]}`} />
+            <p className="text-xs font-medium text-gray-500">{label}</p>
+            <p className="font-display text-3xl font-extrabold text-gray-900 tabular-nums leading-tight">{value}</p>
             <p className="text-[11px] text-gray-400 h-4">{sub}</p>
           </div>
         ))}

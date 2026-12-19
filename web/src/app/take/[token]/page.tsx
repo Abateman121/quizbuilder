@@ -47,6 +47,25 @@ type Result = {
 type SaveStatus = "idle" | "saving" | "saved" | "retrying";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+// Each option letter gets its own colour (honey, lagoon, iris, coral) until it's chosen.
+const LETTER_TINT = ["bg-amber-100 text-amber-800", "bg-teal-100 text-teal-800", "bg-violet-100 text-violet-800", "bg-rose-100 text-rose-700"];
+
+/** A short burst of confetti for a great score. */
+function Confetti() {
+  const colors = ["#f59400", "#ffc44f", "#0ea5a4", "#7c5cff", "#f25f5c", "#10b981"];
+  const bits = Array.from({ length: 70 }, (_, i) => i);
+  return (
+    <div aria-hidden>
+      {bits.map((i) => (
+        <span key={i} className="confetti" style={{
+          left: `${(i * 37) % 100}%`, background: colors[i % colors.length],
+          ["--dx" as any]: `${((i * 53) % 120) - 60}px`, ["--rot" as any]: `${360 + ((i * 71) % 540)}deg`,
+          ["--t" as any]: `${2.2 + ((i * 13) % 14) / 10}s`, ["--d" as any]: `${((i * 7) % 10) / 20}s`,
+        }} />
+      ))}
+    </div>
+  );
+}
 const CHOICE = ["multiple_choice", "multiple_select"];
 
 /** True/false answers are "true"/"false"; older questions stored option ids "A"/"B". */
@@ -136,9 +155,10 @@ function Timer({ expiresAt, onExpire }: { expiresAt: string; onExpire: () => voi
   const m = Math.floor(secs / 60), s = secs % 60;
   const low = secs < 60, warn = secs < 300;
   return (
-    <span className={`font-mono text-sm px-2 py-0.5 rounded-md ${low ? "bg-red-100 text-red-700 font-bold animate-pulse" : warn ? "bg-amber-100 text-amber-800 font-semibold" : "text-gray-600"}`}
+    <span className={`inline-flex items-center gap-1 tabular-nums text-sm px-2.5 py-1 rounded-full ring-1 ring-inset ${low ? "bg-red-100 text-red-700 ring-red-200 font-bold animate-pulse" : warn ? "bg-amber-100 text-amber-800 ring-amber-200 font-semibold" : "bg-white text-gray-700 ring-gray-200"}`}
       title="Time left" aria-live={low ? "polite" : "off"}>
-      ⏱ {m}:{String(s).padStart(2, "0")}
+      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 1.5M10 2h4" /></svg>
+      {m}:{String(s).padStart(2, "0")}
     </span>
   );
 }
@@ -146,17 +166,20 @@ function Timer({ expiresAt, onExpire }: { expiresAt: string; onExpire: () => voi
 function Brand({ small }: { small?: boolean }) {
   return (
     <div className="flex items-center gap-2">
-      <Image src="/icon-64.png" alt="" width={small ? 22 : 30} height={small ? 22 : 30} />
-      <span className={`font-bold text-gray-900 ${small ? "text-sm" : "text-lg"}`}>Quiz<span className="text-amber-500">Builder</span></span>
+      <Image src="/icon-64.png" alt="" width={small ? 24 : 32} height={small ? 24 : 32} className="rounded-md" />
+      <span className={`font-display font-bold tracking-tight text-gray-900 ${small ? "text-[15px]" : "text-xl"}`}>Quiz<span className="text-honey">Builder</span></span>
     </div>
   );
 }
 
 function Shell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 px-4 py-10">
-      <div className="mb-6"><Brand /></div>
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-7 w-full max-w-md">{children}</div>
+    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-10" style={{ backgroundImage: "var(--hex)" }}>
+      <div className="mb-7 rise"><Brand /></div>
+      <div className="rise relative bg-white rounded-3xl shadow-lift border border-gray-200/80 p-8 w-full max-w-md overflow-hidden" style={{ ["--i" as any]: 1 }}>
+        <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundImage: "var(--honey)" }} />
+        {children}
+      </div>
     </div>
   );
 }
@@ -396,11 +419,17 @@ export default function TakePage() {
     const notYet = !info.available && info.available_from && new Date(info.available_from) > new Date();
     return (
       <Shell>
-        <h1 className="text-xl font-bold text-gray-900">{info.title}</h1>
+        <h1 className="font-display text-[26px] leading-tight font-bold text-gray-900">{info.title}</h1>
         {info.description && <p className="text-sm text-gray-600 mt-1.5 whitespace-pre-line">{info.description}</p>}
         <ul className="mt-4 grid grid-cols-2 gap-2 text-sm">
-          <li className="bg-gray-50 rounded-lg px-3 py-2"><span className="block text-xs text-gray-400">Questions</span><span className="font-semibold text-gray-800">{info.question_count}</span></li>
-          <li className="bg-gray-50 rounded-lg px-3 py-2"><span className="block text-xs text-gray-400">Time</span><span className="font-semibold text-gray-800">{info.time_limit_minutes ? `${info.time_limit_minutes} min` : "No limit"}</span></li>
+          <li className="flex items-center gap-3 bg-amber-50/70 ring-1 ring-inset ring-amber-200/60 rounded-2xl px-3 py-2.5">
+            <span className="tile tile-honey w-9 h-9"><svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M9 9a3 3 0 1 1 4 2.8c-.6.3-1 .9-1 1.6V14M12 17.5h.01" /><circle cx="12" cy="12" r="9.5" /></svg></span>
+            <span><span className="block text-xs text-gray-500">Questions</span><span className="font-display font-bold text-lg leading-none text-gray-900">{info.question_count}</span></span>
+          </li>
+          <li className="flex items-center gap-3 bg-violet-50/70 ring-1 ring-inset ring-violet-200/60 rounded-2xl px-3 py-2.5">
+            <span className="tile tile-iris w-9 h-9"><svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2.5 1.5M10 2h4" /></svg></span>
+            <span><span className="block text-xs text-gray-500">Time</span><span className="font-display font-bold text-lg leading-none text-gray-900">{info.time_limit_minutes ? `${info.time_limit_minutes} min` : "No limit"}</span></span>
+          </li>
         </ul>
         <p className="text-xs text-gray-500 mt-3">
           Your answers save as you go — if you lose connection, open this link again to continue.
@@ -435,8 +464,8 @@ export default function TakePage() {
               </div>
             )}
             {error && <p className="text-sm text-red-700 bg-red-50 rounded-lg px-3 py-2">{error}</p>}
-            <button type="submit" disabled={busy || (info.access === "code" && !accessCode.trim())} className="btn-primary w-full py-2.5 text-base">
-              {busy ? "Starting…" : "Start the test"}
+            <button type="submit" disabled={busy || (info.access === "code" && !accessCode.trim())} className="btn-primary w-full !py-3 !text-base">
+              {busy ? "Starting…" : <>Start the test <span aria-hidden>→</span></>}
             </button>
           </form>
         )}
@@ -449,8 +478,8 @@ export default function TakePage() {
   const unanswered = questions.map((x, i) => ({ x, i })).filter(({ x }) => needsAnswer(x) && !isAnswered(x, answers[x.id]));
 
   const header = (
-    <header className="bg-white border-b border-gray-200 sticky top-0 z-10">
-      <div className="max-w-3xl mx-auto px-4 h-12 flex items-center justify-between gap-3">
+    <header className="bg-white/80 backdrop-blur-xl border-b border-gray-200/80 sticky top-0 z-10">
+      <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
         <Brand small />
         <div className="flex items-center gap-3 text-xs">
           <span className={saveStatus === "retrying" ? "text-red-600 font-semibold" : "text-gray-400"}>
@@ -460,18 +489,18 @@ export default function TakePage() {
           {session.expires_at && <Timer expiresAt={session.expires_at} onExpire={() => submit(true)} />}
         </div>
       </div>
-      <div className="h-1 bg-gray-100">
-        <div className="h-1 bg-amber-500 transition-all" style={{ width: `${answerable.length ? (answeredCount / answerable.length) * 100 : 0}%` }} />
+      <div className="h-1.5 bg-gray-100">
+        <div className="h-1.5 rounded-r-full transition-all duration-500 shadow-glow" style={{ backgroundImage: "var(--honey)", width: `${answerable.length ? (answeredCount / answerable.length) * 100 : 0}%` }} />
       </div>
     </header>
   );
 
   // Review before submitting
   if (reviewing) return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen" style={{ backgroundImage: "var(--hex)" }}>
       {header}
-      <main className="max-w-2xl mx-auto px-4 py-8">
-        <h1 className="text-xl font-bold text-gray-900">Ready to hand in?</h1>
+      <main className="max-w-2xl mx-auto px-4 py-10 rise">
+        <h1 className="font-display text-3xl font-bold text-gray-900">Ready to hand in?</h1>
         <p className="text-sm text-gray-600 mt-1">
           {unanswered.length
             ? <>You haven&apos;t answered <strong>{plural(unanswered.length, "question")}</strong>. Click one to go back to it.</>
@@ -480,7 +509,7 @@ export default function TakePage() {
         <div className="grid grid-cols-8 sm:grid-cols-10 gap-2 mt-5">
           {questions.map((x, i) => !needsAnswer(x) ? null : (
             <button key={x.id} onClick={() => { setReviewing(false); setCurrent(i); }}
-              className={`h-10 rounded-lg text-sm font-semibold border-2 transition ${isAnswered(x, answers[x.id]) ? "border-amber-400 bg-amber-50 text-amber-800" : "border-dashed border-gray-300 text-gray-400 hover:border-gray-400"}`}
+              className={`h-11 rounded-xl text-sm font-display font-bold transition hover:-translate-y-0.5 ${isAnswered(x, answers[x.id]) ? "text-white shadow-glow [background-image:var(--honey)]" : "border-2 border-dashed border-gray-300 text-gray-400 bg-white hover:border-amber-400 hover:text-amber-700"}`}
               title={tiptapToText(x.prompt_json).slice(0, 80)}>
               {answerable.indexOf(x) + 1}
             </button>
@@ -506,22 +535,22 @@ export default function TakePage() {
   const correctIds = (c: any): string[] => Array.isArray(c) ? c.map(String) : c == null ? [] : [String(c?.value ?? c)];
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
+    <div className="min-h-screen flex flex-col" style={{ backgroundImage: "var(--hex)" }}>
       {header}
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-6">
+      <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-8">
         {notice && (
           <div className="mb-4 text-sm text-gray-700 bg-white border border-amber-200 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3">
             <span>{notice}</span>
             <button onClick={() => setNotice("")} className="text-gray-400 hover:text-gray-700" aria-label="Dismiss">✕</button>
           </div>
         )}
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 sm:p-8">
+        <div key={q.id} className="rise bg-white rounded-3xl shadow-lift border border-gray-200/80 p-6 sm:p-9">
           {q.block_title && <p className="text-xs font-bold text-amber-600 uppercase tracking-wide mb-3">{q.block_title}</p>}
           <BlockContext context_json={q.context_json} />
 
-          <p className="text-xs text-gray-400 mb-2">
-            {qNumber ? <>Question {qNumber} of {answerable.length} · {plural(q.points, "point")}</> : info2.label}
+          <p className="text-xs font-semibold text-amber-700 mb-3 flex items-center gap-2">
+            {qNumber ? <><span className="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5">Question {qNumber} of {answerable.length}</span><span className="text-gray-400 font-medium">{plural(q.points, "point")}</span></> : info2.label}
             {q.type === "multiple_select" && <span className="ml-2 text-gray-600 font-medium">Choose all that apply</span>}
           </p>
 
@@ -531,7 +560,7 @@ export default function TakePage() {
               <AudioPromptPlayer mediaRef={q.options_json} promptText={tiptapToText(q.prompt_json)} />
             </div>
           ) : (
-            <RichTextViewer content={q.prompt_json} className="text-lg text-gray-900 leading-relaxed" />
+            <RichTextViewer content={q.prompt_json} className="font-display text-[22px] sm:text-2xl font-semibold tracking-tight text-gray-900 leading-snug" />
           )}
           {q.type === "video_prompt" && q.options_json?.media_file_id && (
             <video controls className="w-full mt-3 rounded max-h-72"><source src={`${API_BASE}/media/${q.options_json.media_file_id}`} type={q.options_json.mime_type} /></video>
@@ -539,7 +568,7 @@ export default function TakePage() {
 
           {/* Answers */}
           {CHOICE.includes(q.type) && Array.isArray(q.options_json) && (
-            <div className="space-y-2 mt-5" role={q.type === "multiple_select" ? "group" : "radiogroup"}>
+            <div className="space-y-2.5 mt-6" role={q.type === "multiple_select" ? "group" : "radiogroup"}>
               {q.options_json.map((opt: Option, i: number) => {
                 const sel = answers[q.id]?.selected;
                 const chosen = Array.isArray(sel) ? sel.includes(opt.id) : sel === opt.id;
@@ -548,14 +577,15 @@ export default function TakePage() {
                 return (
                   <button key={opt.id} type="button" onClick={() => pick(q, opt.id)}
                     role={q.type === "multiple_select" ? "checkbox" : "radio"} aria-checked={chosen}
-                    className={`w-full flex items-start gap-3 text-left px-4 py-3 rounded-xl border-2 transition ${
+                    style={{ ["--i" as any]: i }}
+                    className={`rise group w-full flex items-center gap-3.5 text-left px-4 py-3.5 rounded-2xl border-2 transition duration-150 ${
                       right ? "border-green-500 bg-green-50" : wrong ? "border-red-400 bg-red-50" :
-                      chosen ? "border-amber-500 bg-amber-50" : "border-gray-200 hover:border-gray-300 bg-white"}`}>
-                    <span className={`w-7 h-7 shrink-0 flex items-center justify-center text-xs font-bold ${q.type === "multiple_select" ? "rounded-md" : "rounded-full"} ${
-                      right ? "bg-green-500 text-white" : wrong ? "bg-red-500 text-white" : chosen ? "bg-amber-500 text-white" : "bg-gray-100 text-gray-500"}`}>
+                      chosen ? "border-amber-400 bg-amber-50 shadow-[0_6px_20px_-8px_rgb(245_148_0/.5)]" : "border-gray-200 bg-white hover:border-amber-300 hover:-translate-y-px hover:shadow-soft"}`}>
+                    <span className={`w-9 h-9 shrink-0 flex items-center justify-center text-sm font-display font-bold transition ${q.type === "multiple_select" ? "rounded-lg" : "rounded-xl"} ${
+                      right ? "bg-green-500 text-white" : wrong ? "bg-red-500 text-white" : chosen ? "text-white animate-pop [background-image:var(--honey)] shadow-glow" : LETTER_TINT[i % 4]}`}>
                       {right ? "✓" : wrong ? "✗" : LETTERS[i]}
                     </span>
-                    <RichTextViewer content={opt.content_json} className="flex-1 pt-0.5 text-[15px] text-gray-900" />
+                    <RichTextViewer content={opt.content_json} className="flex-1 text-base text-gray-900" />
                   </button>
                 );
               })}
@@ -569,9 +599,9 @@ export default function TakePage() {
                 const right = fb && !fb.needs_review && tfWord(fb.correct_answer) === v;
                 return (
                   <button key={v} type="button" role="radio" aria-checked={chosen} onClick={() => !fb && answer(q.id, { selected: v })}
-                    className={`py-4 rounded-xl border-2 text-base font-semibold transition ${
+                    className={`py-6 rounded-2xl border-2 font-display text-xl font-bold transition ${
                       right ? "border-green-500 bg-green-50 text-green-800" : fb && chosen ? "border-red-400 bg-red-50 text-red-700" :
-                      chosen ? "border-amber-500 bg-amber-50 text-amber-800" : "border-gray-200 hover:border-gray-300 text-gray-700"}`}>
+                      chosen ? "border-transparent text-white shadow-glow [background-image:var(--honey)]" : "border-gray-200 bg-white hover:border-amber-300 hover:-translate-y-px text-gray-700"}`}>
                     {v === "true" ? "True" : "False"}
                   </button>
                 );
@@ -609,15 +639,15 @@ export default function TakePage() {
       </main>
 
       {/* Navigation */}
-      <nav className="bg-white border-t border-gray-200 sticky bottom-0">
+      <nav className="bg-white/80 backdrop-blur-xl border-t border-gray-200/80 sticky bottom-0">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <button onClick={() => setCurrent(Math.max(0, current - 1))} disabled={current === 0} className="btn-outline">← Back</button>
           {questions.length <= 40 ? (
             <div className="hidden sm:flex flex-wrap justify-center gap-1 max-w-md">
               {questions.map((x, i) => (
                 <button key={x.id} onClick={() => setCurrent(i)} aria-label={`Go to question ${i + 1}`}
-                  className={`w-2.5 h-2.5 rounded-full transition ${i === current ? "ring-2 ring-amber-500 ring-offset-1" : ""} ${
-                    !needsAnswer(x) ? "bg-gray-200" : isAnswered(x, answers[x.id]) ? "bg-amber-500" : "bg-gray-300"}`} />
+                  className={`h-2.5 rounded-full transition-all ${i === current ? "w-6" : "w-2.5"} ${
+                    !needsAnswer(x) ? "bg-gray-200" : isAnswered(x, answers[x.id]) ? "[background-image:var(--honey)]" : i === current ? "bg-gray-400" : "bg-gray-300"}`} />
               ))}
             </div>
           ) : <span className="text-xs text-gray-400">{current + 1} / {questions.length}</span>}
@@ -643,22 +673,28 @@ function ResultScreen({ result, notice }: { result: Result; notice: string }) {
   const pct = result.score_pct;
 
   return (
-    <div className="min-h-screen bg-gray-50 py-10 px-4">
+    <div className="min-h-screen py-10 px-4" style={{ backgroundImage: "var(--hex)" }}>
+      {result.show_score && pct !== null && pct >= 80 && <Confetti />}
       <div className="max-w-2xl mx-auto space-y-6">
         <div className="flex justify-center"><Brand /></div>
         {notice && <p className="text-sm text-center text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5">{notice}</p>}
 
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-8 text-center">
-          <p className="text-sm font-semibold text-green-700">✓ Submitted</p>
+        <div className="rise relative overflow-hidden bg-white rounded-3xl shadow-lift border border-gray-200/80 p-9 text-center">
+          <div className="absolute inset-x-0 top-0 h-1.5" style={{ backgroundImage: "var(--honey)" }} />
+          <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-green-700 bg-green-50 ring-1 ring-green-200 rounded-full px-3 py-1">✓ Submitted</p>
           {result.show_score && pct !== null ? (
             <>
               <div className="relative w-40 h-40 mx-auto my-4">
                 <svg viewBox="0 0 36 36" className="w-40 h-40 -rotate-90">
-                  <circle cx="18" cy="18" r="15.9" fill="none" stroke="#f3f4f6" strokeWidth="3" />
-                  <circle cx="18" cy="18" r="15.9" fill="none" stroke={result.passed === false ? "#ef4444" : "#f59e0b"} strokeWidth="3"
-                    strokeDasharray={`${pct} 100`} strokeLinecap="round" />
+                  <defs>
+                    <linearGradient id="ring-honey" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#ffc44f" /><stop offset="1" stopColor="#ea6a0c" /></linearGradient>
+                    <linearGradient id="ring-leaf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#6ee7b7" /><stop offset="1" stopColor="#059669" /></linearGradient>
+                  </defs>
+                  <circle cx="18" cy="18" r="15.9" fill="none" stroke="#f3f0ea" strokeWidth="3" />
+                  <circle cx="18" cy="18" r="15.9" fill="none" stroke={result.passed === false ? "#f25f5c" : pct >= 80 ? "url(#ring-leaf)" : "url(#ring-honey)"} strokeWidth="3"
+                    strokeDasharray={`${pct} 100`} strokeLinecap="round" className="[animation:ring-fill_1.1s_cubic-bezier(.2,.8,.2,1)_both]" style={{ ["--pct" as any]: pct }} />
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-4xl font-black text-gray-900">{pct}%</span>
+                <span className="absolute inset-0 flex flex-col items-center justify-center"><span className="font-display text-5xl font-extrabold text-gray-900">{pct}<span className="text-2xl text-gray-400">%</span></span>{pct >= 80 && <span className="text-xs font-semibold text-green-700 mt-1">Brilliant!</span>}</span>
               </div>
               {review && graded.length > 0 && <p className="text-gray-600">{correct} of {graded.length} right</p>}
               {result.passed !== null && (

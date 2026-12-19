@@ -28,7 +28,8 @@ type PlayerResult = {
   time_ms?: number; total_score: number; rank: number;
 };
 
-const OPTION_COLORS = ["#ef4444", "#3b82f6", "#eab308", "#22c55e"];
+// QuizBuilder answer colours: honey, lagoon, iris, coral
+const OPTION_COLORS = ["#f59400", "#0ea5a4", "#7c5cff", "#f25f5c"];
 const OPTION_LABELS = ["A", "B", "C", "D", "E", "F"];
 
 export default function PlayPage() {
@@ -133,7 +134,7 @@ export default function PlayPage() {
 
   // ── No player yet — should not happen (redirected from join page) ──────────
   if (!playerId) return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-900">
+    <div className="min-h-screen flex items-center justify-center stage">
       <div className="text-center space-y-4 p-8">
         <p className="text-white text-sm">Player session not found.</p>
         <a href="/live-join" className="text-amber-400 underline text-sm">Go back to join page</a>
@@ -142,7 +143,7 @@ export default function PlayPage() {
   );
 
   if (!gameState) return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-900">
+    <div className="min-h-screen flex items-center justify-center stage">
       <p className="text-white text-sm">Connecting…</p>
     </div>
   );
@@ -151,18 +152,19 @@ export default function PlayPage() {
 
   // ── Waiting ────────────────────────────────────────────────────────────────
   if (state === "waiting") return (
-    <div className="min-h-screen bg-gray-900 flex flex-col items-center justify-center gap-8 p-6">
-      <Image src="/icon-64.png" alt="QuizBuilder" width={48} height={48} />
+    <div className="min-h-screen stage flex flex-col items-center justify-center gap-8 p-6">
+      <div className="stage-glow w-[420px] h-[420px] -top-40 -right-32 bg-amber-500/30" />
+      <Image src="/icon-64.png" alt="QuizBuilder" width={44} height={44} className="rounded-xl shadow-glow" />
       <div className="text-center">
-        <div className="w-16 h-16 rounded-full flex items-center justify-center text-white text-2xl font-bold mx-auto mb-3"
+        <div className="animate-pop w-24 h-24 rounded-full flex items-center justify-center text-white text-4xl font-display font-bold mx-auto mb-4 ring-4 ring-white/15 shadow-2xl"
           style={{ backgroundColor: avatarColor }}>
           {(nickname || "?")[0]?.toUpperCase()}
         </div>
-        <p className="text-white text-xl font-bold">{nickname}</p>
+        <p className="font-display text-white text-3xl font-bold">{nickname}</p>
         <p className="text-gray-400 text-sm mt-1">You&apos;re in! Waiting for the host to start…</p>
       </div>
       <div className="text-center">
-        <p className="text-gray-500 text-sm">PIN: <span className="text-amber-400 font-mono font-bold tracking-widest">{pin}</span></p>
+        <p className="text-gray-500 text-sm">PIN: <span className="text-amber-300 font-display font-bold tracking-widest">{pin}</span></p>
         <p className="text-gray-500 text-sm mt-1">{gameState.player_count ?? "..."} players joined</p>
       </div>
       <div className="flex gap-2">
@@ -181,12 +183,12 @@ export default function PlayPage() {
     const secs = Math.ceil((gameState.time_remaining_ms ?? 0) / 1000);
 
     return (
-      <div className="min-h-screen bg-gray-900 text-white flex flex-col">
+      <div className="min-h-screen stage text-white flex flex-col">
         {/* Top bar */}
         <div className="px-4 pt-4 pb-2">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs text-gray-400">Q{question_index + 1}/{question_count}</span>
-            <span className={`text-2xl font-black tabular-nums ${secs <= 5 ? "text-red-400" : secs <= 10 ? "text-orange-400" : "text-green-400"}`}>
+            <span className={`text-2xl font-display font-extrabold tabular-nums ${secs <= 5 ? "text-red-400" : secs <= 10 ? "text-orange-400" : "text-green-400"}`}>
               {secs}
             </span>
           </div>
@@ -194,7 +196,7 @@ export default function PlayPage() {
             <div className="h-2 rounded-full transition-all"
               style={{
                 width: `${pct * 100}%`,
-                backgroundColor: secs <= 5 ? "#ef4444" : secs <= 10 ? "#f97316" : "#22c55e",
+                backgroundImage: secs <= 5 ? "linear-gradient(90deg,#f25f5c,#ff8a7a)" : secs <= 10 ? "linear-gradient(90deg,#f59400,#ffc44f)" : "linear-gradient(90deg,#10b981,#6ee7b7)",
                 transition: "width 0.5s linear",
               }} />
           </div>
@@ -203,15 +205,15 @@ export default function PlayPage() {
         {/* Question */}
         {q && (
           <div className="px-4 py-4 flex-1 flex flex-col gap-4">
-            <div className="bg-white/10 rounded-2xl p-5 text-center">
-              <RichTextViewer content={q.prompt_json} className="text-lg font-semibold text-white leading-relaxed" />
+            <div className="bg-white/[0.07] border border-white/10 backdrop-blur rounded-2xl p-5 text-center">
+              <RichTextViewer content={q.prompt_json} className="font-display text-xl font-semibold text-white leading-relaxed" />
             </div>
 
             {/* Already answered overlay */}
             {hasAnswered ? (
               <div className="flex-1 flex flex-col items-center justify-center gap-4">
-                <div className="w-16 h-16 rounded-full bg-amber-500/20 flex items-center justify-center">
-                  <svg className="w-8 h-8 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <div className="w-20 h-20 rounded-full flex items-center justify-center animate-pop animate-pulse-ring [background-image:var(--honey)]">
+                  <svg className="w-10 h-10 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
@@ -228,13 +230,13 @@ export default function PlayPage() {
                       <button
                         key={opt.id}
                         onClick={() => submitAnswer({ selected: opt.id }, OPTION_LABELS[i])}
-                        className="rounded-2xl p-5 text-white font-bold text-left flex items-start gap-3 active:scale-95 transition-transform"
+                        className="animate-pop rounded-2xl p-5 min-h-[112px] text-white font-bold text-left flex items-center gap-3 active:scale-95 transition-transform shadow-[inset_0_1px_0_rgb(255_255_255/.25),0_12px_26px_-12px_rgb(0_0_0/.6)]"
                         style={{ backgroundColor: OPTION_COLORS[i % OPTION_COLORS.length] }}
                       >
-                        <span className="w-8 h-8 rounded-lg bg-black/20 flex items-center justify-center text-sm font-bold shrink-0 mt-0.5">
+                        <span className="w-8 h-8 rounded-lg bg-black/20 flex items-center justify-center text-sm font-bold shrink-0">
                           {OPTION_LABELS[i]}
                         </span>
-                        <RichTextViewer content={opt.content_json} className="text-white text-sm" />
+                        <RichTextViewer content={opt.content_json} className="text-white text-base" />
                       </button>
                     ))}
                   </div>
@@ -247,7 +249,7 @@ export default function PlayPage() {
                       <button
                         key={o.val}
                         onClick={() => submitAnswer({ selected: o.val }, o.label)}
-                        className="rounded-2xl py-10 text-white font-bold text-2xl text-center active:scale-95 transition-transform"
+                        className="animate-pop rounded-2xl py-12 text-white font-display font-bold text-3xl text-center active:scale-95 transition-transform shadow-[inset_0_1px_0_rgb(255_255_255/.25),0_12px_26px_-12px_rgb(0_0_0/.6)]"
                         style={{ backgroundColor: OPTION_COLORS[i] }}
                       >
                         {o.label}
@@ -271,7 +273,7 @@ export default function PlayPage() {
     const opts = gameState.options_json ?? [];
 
     return (
-      <div className="min-h-screen bg-gray-900 text-white flex flex-col items-center justify-start p-6 gap-6">
+      <div className="min-h-screen stage text-white flex flex-col items-center justify-start p-6 gap-6">
         {/* Player result */}
         {playerResult && (
           <div className={`w-full max-w-sm rounded-2xl p-6 text-center space-y-2 ${
@@ -280,7 +282,7 @@ export default function PlayPage() {
             <p className="text-4xl">{playerResult.is_correct ? "✓" : "✗"}</p>
             <p className="text-xl font-bold">{playerResult.is_correct ? "Correct!" : "Incorrect"}</p>
             {playerResult.is_correct && (
-              <p className="text-3xl font-black text-amber-400">+{playerResult.points_earned.toLocaleString()}</p>
+              <p className="text-3xl font-display font-extrabold text-amber-400">+{playerResult.points_earned.toLocaleString()}</p>
             )}
             <p className="text-gray-300 text-sm">
               Total: <span className="font-bold text-white">{playerResult.total_score.toLocaleString()} pts</span>
@@ -343,8 +345,8 @@ export default function PlayPage() {
     const myEntry = top.find((e) => e.nickname === nickname);
 
     return (
-      <div className="min-h-screen bg-gray-900 text-white flex flex-col items-center justify-start p-6 gap-6">
-        <h1 className="text-3xl font-black mt-4">Game Over!</h1>
+      <div className="min-h-screen stage text-white flex flex-col items-center justify-start p-6 gap-6">
+        <h1 className="font-display text-4xl font-extrabold mt-4">Game <span className="text-honey">over!</span></h1>
 
         {myEntry && (
           <div className={`w-full max-w-sm rounded-2xl p-6 text-center space-y-2 ${
@@ -354,7 +356,7 @@ export default function PlayPage() {
               {myEntry.rank === 1 ? "🥇" : myEntry.rank === 2 ? "🥈" : myEntry.rank === 3 ? "🥉" : "🎉"}
             </p>
             <p className="text-xl font-bold">{nickname}</p>
-            <p className="text-3xl font-black text-amber-400">{myEntry.total_score.toLocaleString()} pts</p>
+            <p className="text-3xl font-display font-extrabold text-amber-400">{myEntry.total_score.toLocaleString()} pts</p>
             <p className="text-gray-400">Rank #{myEntry.rank} of {top.length}</p>
           </div>
         )}

@@ -45,7 +45,7 @@ export default function UsersPage() {
   return (
     <div>
       <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Users</h1>
+        <h1 className="page-title">Users</h1>
         <button onClick={() => setShowForm(true)} className="btn-primary">+ New User</button>
       </div>
       <div className="space-y-2">

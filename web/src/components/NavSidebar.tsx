@@ -5,49 +5,13 @@ import Image from "next/image";
 import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { clearAuthCookies } from "@/lib/api";
-
-function TestsIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-      <path strokeLinecap="round" strokeLinejoin="round"
-        d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-    </svg>
-  );
-}
-
-function ResultsIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-      <path strokeLinecap="round" strokeLinejoin="round"
-        d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-    </svg>
-  );
-}
-
-function UsersIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-      <path strokeLinecap="round" strokeLinejoin="round"
-        d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-    </svg>
-  );
-}
-
-function SettingsIcon() {
-  return (
-    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-      <path strokeLinecap="round" strokeLinejoin="round"
-        d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-      <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    </svg>
-  );
-}
+import Icon, { Wordmark } from "@/components/Icon";
 
 const NAV = [
-  { href: "/tests",    label: "Tests",    Icon: TestsIcon    },
-  { href: "/results",  label: "Results",  Icon: ResultsIcon  },
-  { href: "/users",    label: "Users",    Icon: UsersIcon    },
-  { href: "/settings", label: "Settings", Icon: SettingsIcon },
+  { href: "/tests",    label: "Tests",    icon: "tests"    },
+  { href: "/results",  label: "Results",  icon: "results"  },
+  { href: "/users",    label: "Users",    icon: "users"    },
+  { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
 function hasAccessToken() {
@@ -69,29 +33,35 @@ export default function NavSidebar() {
   }
 
   return (
-    <aside className="w-56 h-screen sticky top-0 shrink-0 bg-white border-r border-gray-200 flex flex-col">
-      <div className="px-5 py-4 border-b border-gray-100">
-        <div className="flex items-center gap-2.5">
-          <Image src="/icon-64.png" alt="QuizBuilder" width={28} height={28} className="shrink-0" />
-          <span className="text-lg font-bold text-gray-900">Quiz<span className="text-amber-500">Builder</span></span>
-        </div>
+    <aside className="stage w-60 h-screen sticky top-0 shrink-0 flex flex-col border-r border-white/5">
+      <div className="stage-glow w-56 h-56 -top-24 -left-20 bg-amber-500/25" />
+      <div className="px-5 pt-5 pb-6">
+        <Link href="/tests" className="flex items-center gap-2.5 group">
+          <span className="relative">
+            <span className="absolute inset-0 rounded-lg bg-amber-400/50 blur-md opacity-60 group-hover:opacity-100 transition" />
+            <Image src="/icon-64.png" alt="QuizBuilder" width={30} height={30} className="relative shrink-0 rounded-lg" />
+          </span>
+          <Wordmark dark className="text-[19px]" />
+        </Link>
       </div>
 
-      <nav className="flex-1 px-3 py-4 space-y-0.5">
-        {NAV.map(({ href, label, Icon }) => {
+      <nav className="flex-1 px-3 space-y-1">
+        {NAV.map(({ href, label, icon }) => {
           const active = pathname === href || pathname.startsWith(href + "/");
           return (
             <Link
               key={href}
               href={href}
-              className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+              aria-current={active ? "page" : undefined}
+              className={`group relative flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition ${
                 active
-                  ? "bg-amber-50 text-amber-700 border-l-2 border-amber-500 rounded-l-none pl-[10px]"
-                  : "text-gray-500 hover:bg-gray-50 hover:text-gray-900"
+                  ? "bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]"
+                  : "text-ink-300 hover:bg-white/[0.05] hover:text-white"
               }`}
             >
-              <span className={active ? "text-amber-500" : "text-gray-400"}>
-                <Icon />
+              {active && <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-amber-400 shadow-[0_0_12px_2px_rgb(255_173_33/0.6)]" />}
+              <span className={`grid place-items-center w-7 h-7 rounded-lg transition ${active ? "tile tile-honey" : "text-ink-400 group-hover:text-amber-300"}`}>
+                <Icon name={icon} className="w-[17px] h-[17px]" />
               </span>
               {label}
             </Link>
@@ -99,15 +69,12 @@ export default function NavSidebar() {
         })}
       </nav>
 
-      <div className="px-3 py-4 border-t border-gray-100">
+      <div className="px-3 py-4">
         <button
           onClick={handleLogout}
-          className="w-full flex items-center gap-3 px-3 py-2 text-sm text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
+          className="w-full flex items-center gap-3 px-3 py-2.5 text-sm text-ink-400 hover:text-white rounded-xl hover:bg-white/[0.05] transition"
         >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-            <path strokeLinecap="round" strokeLinejoin="round"
-              d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-          </svg>
+          <span className="grid place-items-center w-7 h-7"><Icon name="logout" className="w-[17px] h-[17px]" /></span>
           Sign out
         </button>
       </div>

@@ -60,7 +60,8 @@ type GameState = {
   top_cumulative?: LeaderboardEntry[];
 };
 
-const OPTION_COLORS = ["#ef4444", "#3b82f6", "#eab308", "#22c55e"];
+// QuizBuilder answer colours: honey, lagoon, iris, coral
+const OPTION_COLORS = ["#f59400", "#0ea5a4", "#7c5cff", "#f25f5c"];
 const OPTION_LABELS = ["A", "B", "C", "D", "E", "F"];
 
 function Avatar({ color, nickname }: { color: string; nickname: string }) {
@@ -81,16 +82,17 @@ function CountdownRing({ remaining_ms, total_ms }: { remaining_ms: number; total
   const r = 36;
   const circumference = 2 * Math.PI * r;
   const dashoffset = circumference * (1 - pct);
-  const color = secs <= 5 ? "#ef4444" : secs <= 10 ? "#f97316" : "#22c55e";
+  const color = secs <= 5 ? "#f25f5c" : secs <= 10 ? "#ffad21" : "#34d399";
   return (
-    <div className="relative w-24 h-24 flex items-center justify-center">
+    <div className={`relative w-28 h-28 flex items-center justify-center rounded-full bg-white/[0.05] ${secs <= 5 ? "animate-pulse" : ""}`}
+      style={{ boxShadow: `0 0 40px -6px ${color}` }}>
       <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 96 96">
-        <circle cx="48" cy="48" r={r} fill="none" stroke="#e5e7eb" strokeWidth="8" />
-        <circle cx="48" cy="48" r={r} fill="none" stroke={color} strokeWidth="8"
+        <circle cx="48" cy="48" r={r} fill="none" stroke="rgb(255 255 255 / .1)" strokeWidth="7" />
+        <circle cx="48" cy="48" r={r} fill="none" stroke={color} strokeWidth="7" strokeLinecap="round"
           strokeDasharray={circumference} strokeDashoffset={dashoffset}
           style={{ transition: "stroke-dashoffset 0.5s linear, stroke 0.5s" }} />
       </svg>
-      <span className="text-3xl font-bold tabular-nums" style={{ color }}>{secs}</span>
+      <span className="font-display text-4xl font-extrabold tabular-nums" style={{ color }}>{secs}</span>
     </div>
   );
 }
@@ -167,7 +169,7 @@ export default function HostPage() {
   }
 
   if (!gameState) return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-900">
+    <div className="min-h-screen flex items-center justify-center stage">
       <p className="text-white text-sm">Loading…</p>
     </div>
   );
@@ -176,11 +178,13 @@ export default function HostPage() {
 
   // ── Waiting (Lobby) ────────────────────────────────────────────────────────
   if (state === "waiting") return (
-    <div className="min-h-screen bg-gray-900 text-white flex flex-col">
+    <div className="min-h-screen stage text-white flex flex-col">
+      <div className="stage-glow w-[640px] h-[640px] -top-60 left-1/2 -translate-x-1/2 bg-amber-500/25" />
+      <div className="stage-glow w-[480px] h-[480px] -bottom-40 -right-20 bg-violet-500/25" style={{ animationDelay: "-7s" }} />
       <header className="flex items-center justify-between px-8 py-4 border-b border-white/10">
-        <div className="flex items-center gap-2">
-          <Image src="/icon-64.png" alt="QuizBuilder" width={28} height={28} />
-          <span className="font-bold text-amber-400">QuizBuilder Live</span>
+        <div className="flex items-center gap-2.5">
+          <Image src="/icon-64.png" alt="QuizBuilder" width={30} height={30} className="rounded-lg shadow-glow" />
+          <span className="font-display font-bold text-lg">Quiz<span className="text-honey">Builder</span> <span className="text-white/50 font-medium">Live</span></span>
         </div>
         <span className="flex items-center gap-4 text-sm text-gray-400">
           {question_count} question{question_count !== 1 ? "s" : ""} · {time_limit_seconds} s each
@@ -192,7 +196,7 @@ export default function HostPage() {
         <div className="text-center">
           <p className="text-gray-400 text-sm mb-2">Players join at</p>
           <div className="flex items-center justify-center gap-3">
-            <p className="text-xl font-mono font-semibold text-white">{baseUrl}/live-join</p>
+            <p className="text-2xl font-display font-semibold text-white tracking-tight">{baseUrl}/live-join</p>
             <button
               onClick={() => setShowQr(true)}
               className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition text-white"
@@ -211,22 +215,22 @@ export default function HostPage() {
         {showQr && <QrModal url={`${baseUrl}/live-join?pin=${pin}`} onClose={() => setShowQr(false)} />}
 
         <div className="flex items-center gap-8">
-          <div className="bg-white/10 rounded-3xl px-16 py-10 text-center">
+          <div className="relative bg-white/[0.07] backdrop-blur-md border border-white/10 rounded-[2rem] px-16 py-10 text-center shadow-2xl">
             <p className="text-gray-400 text-sm mb-2 tracking-widest uppercase">Game PIN</p>
-            <p className="text-7xl font-black tracking-[0.2em] text-amber-400 font-mono">{pin}</p>
+            <p className="text-7xl font-display font-extrabold tracking-[0.14em] text-honey font-display drop-shadow-[0_0_30px_rgb(245_148_0/0.35)]">{pin}</p>
           </div>
           {baseUrl && <LobbyQr url={`${baseUrl}/live-join?pin=${pin}`} />}
         </div>
 
         <div className="text-center">
-          <p className="text-2xl font-bold">{gameState.players?.length ?? 0} player{(gameState.players?.length ?? 0) !== 1 ? "s" : ""} joined</p>
+          <p className="font-display text-3xl font-bold">{gameState.players?.length ?? 0} player{(gameState.players?.length ?? 0) !== 1 ? "s" : ""} joined</p>
         </div>
 
         {(gameState.players?.length ?? 0) > 0 && (
           <div className="flex flex-wrap gap-3 justify-center max-w-2xl">
             {gameState.players!.map((p) => (
-              <div key={p.nickname} className="flex items-center gap-2 bg-white/10 rounded-full px-4 py-2">
-                <span className="w-6 h-6 rounded-full flex items-center justify-center text-white text-xs font-bold"
+              <div key={p.nickname} className="animate-pop flex items-center gap-2 bg-white/10 border border-white/10 rounded-full pl-1.5 pr-4 py-1.5">
+                <span className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold ring-2 ring-white/20"
                   style={{ backgroundColor: p.avatar_color }}>
                   {p.nickname[0]?.toUpperCase()}
                 </span>
@@ -246,7 +250,7 @@ export default function HostPage() {
           <button
             onClick={handleNext}
             disabled={advancing}
-            className="px-10 py-4 rounded-2xl text-xl font-bold bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
+            className="px-10 py-4 rounded-2xl text-xl font-bold text-white shadow-glow hover:brightness-110 [background-image:var(--honey)] disabled:opacity-40 transition"
           >
             {advancing ? "Starting…" : "Start the game →"}
           </button>
@@ -260,7 +264,7 @@ export default function HostPage() {
   if (state === "question_active") {
     const q = gameState.question;
     return (
-      <div className="min-h-screen bg-gray-900 text-white flex flex-col">
+      <div className="min-h-screen stage text-white flex flex-col">
         <header className="flex items-center justify-between px-8 py-3 border-b border-white/10">
           <span className="text-sm text-gray-400">
             Question {question_index + 1} / {question_count}
@@ -279,8 +283,8 @@ export default function HostPage() {
           )}
 
           {q && (
-            <div className="bg-white/10 rounded-2xl p-8 w-full max-w-3xl">
-              <RichTextViewer content={q.prompt_json} className="text-2xl font-semibold text-white text-center leading-relaxed" />
+            <div className="bg-white/[0.07] border border-white/10 backdrop-blur rounded-3xl p-8 w-full max-w-3xl shadow-2xl">
+              <RichTextViewer content={q.prompt_json} className="font-display text-3xl font-semibold text-white text-center leading-relaxed" />
             </div>
           )}
 
@@ -288,7 +292,7 @@ export default function HostPage() {
             <div className="grid grid-cols-2 gap-4 w-full max-w-3xl">
               {q.options_json.map((opt: any, i: number) => (
                 <div key={opt.id}
-                  className="rounded-2xl p-5 flex items-center gap-3 text-white font-semibold text-lg"
+                  className="animate-pop rounded-2xl p-5 flex items-center gap-3 text-white font-semibold text-xl shadow-[inset_0_1px_0_rgb(255_255_255/.25),0_14px_30px_-12px_rgb(0_0_0/.6)]"
                   style={{ backgroundColor: OPTION_COLORS[i % OPTION_COLORS.length] }}>
                   <span className="w-9 h-9 rounded-lg bg-black/20 flex items-center justify-center text-sm font-bold shrink-0">
                     {OPTION_LABELS[i]}
@@ -330,7 +334,7 @@ export default function HostPage() {
     const opts = gameState.options_json ?? [];
     const correctAns = gameState.correct_answer;
     return (
-      <div className="min-h-screen bg-gray-900 text-white flex flex-col">
+      <div className="min-h-screen stage text-white flex flex-col">
         <header className="flex items-center justify-between px-8 py-3 border-b border-white/10">
           <span className="text-sm text-gray-400">Question {question_index + 1} / {question_count} — Results</span>
         </header>
@@ -395,7 +399,7 @@ export default function HostPage() {
           <button
             onClick={handleNext}
             disabled={advancing}
-            className="px-10 py-4 rounded-2xl text-lg font-bold bg-amber-500 hover:bg-amber-400 text-white disabled:opacity-40 transition"
+            className="px-10 py-4 rounded-2xl text-lg font-bold text-white shadow-glow hover:brightness-110 [background-image:var(--honey)] disabled:opacity-40 transition"
           >
             {advancing ? "Loading…" : question_index + 1 >= question_count ? "Show the final results →" : "Next question →"}
           </button>
@@ -413,7 +417,7 @@ export default function HostPage() {
     const podiumPositions = [1, 0, 2];
 
     return (
-      <div className="min-h-screen bg-gray-900 text-white flex flex-col">
+      <div className="min-h-screen stage text-white flex flex-col">
         <header className="flex items-center justify-between px-8 py-3 border-b border-white/10">
           <div className="flex items-center gap-2">
             <Image src="/icon-64.png" alt="QuizBuilder" width={24} height={24} />
@@ -422,7 +426,7 @@ export default function HostPage() {
         </header>
 
         <div className="flex-1 flex flex-col items-center p-8 gap-8 max-w-2xl mx-auto w-full">
-          <h1 className="text-3xl font-black">Final Leaderboard</h1>
+          <h1 className="font-display text-4xl font-extrabold">Final <span className="text-honey">leaderboard</span></h1>
 
           {/* Podium */}
           {top.length >= 1 && (

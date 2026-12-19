@@ -4,6 +4,12 @@ Self-hosted online assessment platform. Run your own quiz and test server — sp
 
 **[Installation guide →](https://mnavas.github.io/quizbuilder-page/pages/install.html)** · [Examples](https://mnavas.github.io/quizbuilder-page/pages/examples.html) · [Website](https://mnavas.github.io/quizbuilder-page)
 
+![Your tests](docs/screenshots/tests.png)
+
+| A student taking a test | A live game on the big screen |
+|---|---|
+| ![Student view](docs/screenshots/student.png) | ![Live game](docs/screenshots/live.png) |
+
 ---
 
 ## Quick start

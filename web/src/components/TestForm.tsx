@@ -22,6 +22,7 @@ import {
   useSortable, arrayMove,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import Icon from "@/components/Icon";
 
 /*
  * A test's page. The questions are made once; each tab is one way to use them:
@@ -77,13 +78,13 @@ type Activity = {
 };
 type Tab = "overview" | "questions" | "share" | "results" | "live" | "practice";
 /** `pick` labels the ways to use a test in the "Ready?" choice under the questions. */
-const TABS: { key: Tab; label: string; icon: string; hint: string; pick?: string }[] = [
-  { key: "overview", label: "Overview", icon: "◎", hint: "How this test is being used — no questions or answers shown" },
-  { key: "questions", label: "Questions", icon: "✎", hint: "Write and arrange the questions" },
-  { key: "share", label: "Share with students", icon: "🔗", hint: "Students take it on their own devices and get a score", pick: "Share with students" },
-  { key: "results", label: "Results", icon: "📊", hint: "Scores of students who took it, and grading" },
-  { key: "live", label: "Live game", icon: "🎮", hint: "Play it in class on the big screen", pick: "Play it live" },
-  { key: "practice", label: "Practice app", icon: "📱", hint: "Students study it offline on their phones", pick: "Practise on phones" },
+const TABS: { key: Tab; label: string; icon: string; tile?: string; hint: string; pick?: string }[] = [
+  { key: "overview", label: "Overview", icon: "eye", hint: "How this test is being used — no questions or answers shown" },
+  { key: "questions", label: "Questions", icon: "pencil", hint: "Write and arrange the questions" },
+  { key: "share", label: "Share with students", icon: "link", tile: "tile-honey", hint: "Students take it on their own devices and get a score", pick: "Share with students" },
+  { key: "results", label: "Results", icon: "results", hint: "Scores of students who took it, and grading" },
+  { key: "live", label: "Live game", icon: "live", tile: "tile-iris", hint: "Play it in class on the big screen", pick: "Play it live" },
+  { key: "practice", label: "Practice app", icon: "phone", tile: "tile-lagoon", hint: "Students study it offline on their phones", pick: "Practise on phones" },
 ];
 
 const defaultSettings = {
@@ -204,6 +205,24 @@ function Choice<T extends string>({ value, onChange, options }: {
           {o.hint && <span className="block text-xs text-gray-500 leading-snug">{o.hint}</span>}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** One way of using a test, on the Overview. */
+function UseCard({ i, tile, icon, title, blurb, status, extra, action }: {
+  i: number; tile: string; icon: string; title: string; blurb: string;
+  status: React.ReactNode; extra?: React.ReactNode; action: React.ReactNode;
+}) {
+  return (
+    <div style={{ ["--i" as any]: i }} className="rise card card-hover relative overflow-hidden flex flex-col !p-5">
+      <div className={`absolute -top-16 -right-16 w-40 h-40 rounded-full opacity-[0.12] blur-2xl ${tile}`} />
+      <span className={`tile ${tile} w-11 h-11`}><Icon name={icon} className="w-[22px] h-[22px]" /></span>
+      <p className="font-display font-bold text-lg text-gray-900 mt-4">{title}</p>
+      <p className="text-sm text-gray-500 mt-1 flex-1 leading-snug">{blurb}</p>
+      <div className="text-sm mt-4">{status}</div>
+      {extra && <div className="mt-1">{extra}</div>}
+      <div className="mt-4">{action}</div>
     </div>
   );
 }
@@ -957,23 +976,23 @@ export default function TestForm({ testId }: { testId?: string }) {
   return (
     <div className="pb-24">
       {/* Top bar */}
-      <div className="sticky top-0 z-30 -mx-8 -mt-8 px-8 pt-5 pb-0 bg-gray-50/95 backdrop-blur border-b border-gray-200 mb-6">
+      <div className="sticky top-0 z-30 -mx-10 -mt-8 px-10 pt-5 pb-0 bg-gray-50/85 backdrop-blur-xl border-b border-gray-200/80 mb-7">
        <div className="max-w-4xl">
         <div className="flex items-center gap-3">
-          <Link href="/tests" className="text-sm text-gray-400 hover:text-gray-700 shrink-0">← Tests</Link>
+          <Link href="/tests" className="inline-flex items-center gap-0.5 text-sm text-gray-500 hover:text-gray-900 shrink-0 rounded-lg px-2 py-1 -ml-2 hover:bg-white transition"><Icon name="back" className="w-4 h-4" />Tests</Link>
           <input
             ref={titleRef}
             value={settings.title}
             onChange={(e) => setField("title", e.target.value)}
             placeholder="Untitled test"
             aria-label="Test title"
-            className="flex-1 min-w-0 bg-transparent text-xl font-bold text-gray-900 placeholder:text-gray-300 focus:outline-none focus:bg-white rounded-lg px-2 py-1 -mx-2 border border-transparent focus:border-gray-200"
+            className="flex-1 min-w-0 bg-transparent font-display text-2xl font-bold tracking-tight text-gray-900 placeholder:text-gray-300 focus:outline-none focus:bg-white rounded-lg px-2 py-1 -mx-2 border border-transparent focus:border-gray-200"
           />
           <span className={`text-xs shrink-0 ${saveState === "error" ? "text-red-600" : saveState === "needs-title" || saveState === "dirty" ? "text-amber-700" : "text-gray-400"}`}>
             {statusText}
             {saveState === "error" && <button onClick={() => saveNow()} className="ml-1.5 underline font-semibold">Retry</button>}
           </span>
-          <button onClick={openPreview} disabled={!total} className="btn-outline shrink-0" title="See it as a student">Preview</button>
+          <button onClick={openPreview} disabled={!total} className="btn-outline shrink-0" title="See it as a student"><Icon name="eye" className="w-4 h-4" />Preview</button>
           {id && (
             <Menu button={() => <DotsButton />}>
               <MenuItem onClick={duplicateTest} label="Duplicate" />
@@ -983,20 +1002,21 @@ export default function TestForm({ testId }: { testId?: string }) {
             </Menu>
           )}
         </div>
-        <div className="flex gap-1 mt-2 overflow-x-auto">
+        <div className="flex gap-1 mt-3 overflow-x-auto">
           {TABS.map((t) => {
             const disabled = !id && t.key !== "questions";
             const badge =
               t.key === "questions" ? <span className="text-gray-400 font-normal">{total}</span>
               : t.key === "share" && published ? <span className="w-1.5 h-1.5 rounded-full bg-green-500" title="Open to students" />
-              : t.key === "results" && toGrade > 0 ? <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 rounded-full">✎ {toGrade}</span>
-              : t.key === "practice" && settings.practice_enabled ? <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" title="On the practice app" />
+              : t.key === "results" && toGrade > 0 ? <span className="text-[10px] font-bold text-white px-1.5 leading-4 rounded-full shadow-glow" style={{ backgroundImage: "var(--honey)" }}>{toGrade}</span>
+              : t.key === "practice" && settings.practice_enabled ? <span className="w-1.5 h-1.5 rounded-full bg-teal-500" title="On the practice app" />
               : null;
             return (
               <button key={t.key} onClick={() => setTab(t.key)} disabled={disabled}
                 title={disabled ? "Give the test a title first" : t.hint}
-                className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium border-b-2 -mb-px whitespace-nowrap transition disabled:opacity-40 ${tab === t.key ? "border-amber-500 text-gray-900" : "border-transparent text-gray-500 hover:text-gray-800"}`}>
-                <span className="opacity-70">{t.icon}</span>{t.label}{badge}
+                className={`relative flex items-center gap-1.5 px-3 pt-2 pb-3 text-sm font-medium whitespace-nowrap transition disabled:opacity-40 ${tab === t.key ? "text-gray-900" : "text-gray-500 hover:text-gray-900"}`}>
+                <Icon name={t.icon} className={`w-4 h-4 ${tab === t.key ? "text-amber-600" : "text-gray-400"}`} />{t.label}{badge}
+                {tab === t.key && <span className="absolute left-2 right-2 -bottom-px h-[3px] rounded-t-full" style={{ backgroundImage: "var(--honey)" }} />}
               </button>
             );
           })}
@@ -1137,12 +1157,13 @@ export default function TestForm({ testId }: { testId?: string }) {
 
           {answerable > 0 && !qForm && id && (
             <div className="mt-8 pt-6 border-t border-gray-200">
-              <p className="text-sm font-semibold text-gray-800 mb-3">Ready? Pick how you&apos;ll use it — you can use it more than one way.</p>
+              <p className="font-display text-lg font-bold text-gray-900 mb-0.5">Ready? Pick how you&apos;ll use it</p>
+              <p className="text-sm text-gray-500 mb-4">You can use it more than one way.</p>
               <div className="grid grid-cols-3 gap-3">
-                {TABS.filter((t) => t.pick).map((t) => (
-                  <button key={t.key} onClick={() => setTab(t.key)} className="card text-left hover:border-amber-400 hover:bg-amber-50/40 transition">
-                    <span className="text-xl">{t.icon}</span>
-                    <span className="block font-semibold text-gray-900 mt-1">{t.pick}</span>
+                {TABS.filter((t) => t.pick).map((t, i) => (
+                  <button key={t.key} onClick={() => setTab(t.key)} style={{ ["--i" as any]: i }} className="rise card card-hover text-left">
+                    <span className={`tile ${t.tile} w-10 h-10`}><Icon name={t.icon} className="w-5 h-5" /></span>
+                    <span className="block font-display font-semibold text-gray-900 mt-3">{t.pick}</span>
                     <span className="block text-xs text-gray-500 mt-0.5">{t.hint}</span>
                   </button>
                 ))}
@@ -1155,71 +1176,66 @@ export default function TestForm({ testId }: { testId?: string }) {
       {/* Overview: safe to project — no questions or answers */}
       {tab === "overview" && id && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between text-sm text-gray-500">
-            <span>
-              {plural(answerable, "question")} · {plural(totalPoints, "point")}
-              {settings.time_limit_minutes !== "" && <> · {settings.time_limit_minutes} min</>}
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              {[
+                { v: answerable, l: answerable === 1 ? "question" : "questions" },
+                { v: totalPoints, l: totalPoints === 1 ? "point" : "points" },
+                ...(settings.time_limit_minutes !== "" ? [{ v: settings.time_limit_minutes, l: "min" }] : []),
+              ].map((x) => (
+                <span key={x.l} className="inline-flex items-baseline gap-1 rounded-xl bg-white border border-gray-200/80 shadow-soft px-3 py-1.5">
+                  <span className="font-display font-bold text-gray-900 tabular-nums">{x.v}</span>
+                  <span className="text-xs text-gray-500">{x.l}</span>
+                </span>
+              ))}
+            </div>
+            <span className="inline-flex items-center gap-1.5 text-xs text-gray-500 bg-white/70 border border-gray-200/80 rounded-full px-3 py-1">
+              <Icon name="lock" className="w-3.5 h-3.5 text-amber-600" />Questions and answers stay hidden here — safe to show on a projector
             </span>
-            <span className="text-xs text-gray-400">🔒 Questions and answers stay hidden here — safe to show on a projector</span>
           </div>
 
           {toGrade > 0 && (
             <button onClick={() => { setGradeFirst(true); setTab("results"); }}
-              className="w-full card flex items-center justify-between border-amber-300 bg-amber-50 hover:bg-amber-100 transition text-left">
-              <span className="font-semibold text-amber-900">✎ {plural(toGrade, "answer")} waiting for you to grade</span>
-              <span className="text-sm font-semibold text-amber-800">Grade now →</span>
+              className="rise group relative w-full overflow-hidden flex items-center gap-4 rounded-2xl px-5 py-4 text-left text-white shadow-lift"
+              style={{ backgroundImage: "var(--honey)" }}>
+              <span className="absolute inset-0 opacity-40" style={{ backgroundImage: "var(--hex-light)" }} />
+              <span className="relative grid place-items-center w-11 h-11 rounded-xl bg-white/20 ring-1 ring-white/30"><Icon name="grade" className="w-5 h-5" /></span>
+              <span className="relative flex-1 font-display font-bold text-lg">{plural(toGrade, "answer")} waiting for you to grade</span>
+              <span className="relative inline-flex items-center gap-1 rounded-xl bg-white text-amber-800 font-semibold text-sm px-4 py-2 shadow-soft group-hover:gap-2 transition-all">
+                Grade now <Icon name="chevron" className="w-4 h-4" />
+              </span>
             </button>
           )}
 
           <div className="grid grid-cols-3 gap-4">
-            {/* Share with students */}
-            <div className="card flex flex-col">
-              <p className="text-2xl">🔗</p>
-              <p className="font-semibold text-gray-900 mt-1">Share with students</p>
-              <p className="text-xs text-gray-500 mt-0.5 flex-1">They take it on their own devices with a code or link, and get a score.</p>
-              <p className="text-sm mt-3">
-                {published
-                  ? <span className="text-green-700 font-medium">● Open · code <span className="font-mono font-bold">{meta.link_token}</span></span>
-                  : <span className="text-gray-400">Not open to students</span>}
-              </p>
-              {activity && activity.submitted_count > 0 && (
-                <button onClick={() => setTab("results")} className="text-xs text-gray-600 hover:text-amber-700 text-left mt-1">
+            <UseCard i={0} tile="tile-honey" icon="link" title="Share with students"
+              blurb="They take it on their own devices with a code or link, and get a score."
+              status={published
+                ? <span className="inline-flex items-center gap-1.5 text-green-700 font-medium"><span className="relative flex w-2 h-2"><span className="absolute inset-0 rounded-full bg-green-500 animate-ping opacity-60" /><span className="relative w-2 h-2 rounded-full bg-green-500" /></span>Open · code <span className="font-mono font-bold tracking-wider">{meta.link_token}</span></span>
+                : <span className="text-gray-400">Not open to students</span>}
+              extra={activity && activity.submitted_count > 0 && (
+                <button onClick={() => setTab("results")} className="text-xs text-gray-600 hover:text-amber-700 text-left">
                   {activity.submitted_count} handed in{activity.avg_score_pct !== null && <> · avg {activity.avg_score_pct}%</>}
-                  {activity.in_progress_count > 0 && <span className="text-blue-600"> · {activity.in_progress_count} taking it now</span>} →
+                  {activity.in_progress_count > 0 && <span className="text-sky-600"> · {activity.in_progress_count} taking it now</span>} →
                 </button>
               )}
-              <button onClick={() => setTab("share")} className={`${published ? "btn-outline" : "btn-primary"} mt-4 justify-center`}>
+              action={<button onClick={() => setTab("share")} className={`${published ? "btn-outline" : "btn-primary"} w-full justify-center !py-2`}>
                 {published ? "Show the code" : "Open it to students"}
-              </button>
-            </div>
-
-            {/* Live game */}
-            <div className="card flex flex-col">
-              <p className="text-2xl">🎮</p>
-              <p className="font-semibold text-gray-900 mt-1">Live game</p>
-              <p className="text-xs text-gray-500 mt-0.5 flex-1">Play it in class on the big screen; students answer on their phones.</p>
-              <p className="text-sm mt-3 text-gray-400">
-                {activity?.live_game_count
-                  ? <>Played {activity.live_game_count === 1 ? "once" : `${activity.live_game_count} times`}</>
-                  : playable ? `${plural(playable, "question")} can be played` : "Needs multiple-choice or true/false questions"}
-              </p>
-              <button onClick={() => setTab("live")} className="btn-outline mt-4 justify-center">Start a live game</button>
-            </div>
-
-            {/* Practice app */}
-            <div className="card flex flex-col">
-              <p className="text-2xl">📱</p>
-              <p className="font-semibold text-gray-900 mt-1">Practice app</p>
-              <p className="text-xs text-gray-500 mt-0.5 flex-1">Students study it offline on their phones. Nothing is scored.</p>
-              <p className="text-sm mt-3">
-                {settings.practice_enabled
-                  ? <span className="text-indigo-700 font-medium">● On the practice app</span>
-                  : <span className="text-gray-400">Off</span>}
-              </p>
-              <button onClick={() => setTab("practice")} className="btn-outline mt-4 justify-center">
+              </button>} />
+            <UseCard i={1} tile="tile-iris" icon="live" title="Live game"
+              blurb="Play it in class on the big screen; students answer on their phones."
+              status={<span className="text-gray-500">{activity?.live_game_count
+                ? <>Played {activity.live_game_count === 1 ? "once" : `${activity.live_game_count} times`}</>
+                : playable ? `${plural(playable, "question")} can be played` : "Needs multiple-choice or true/false questions"}</span>}
+              action={<button onClick={() => setTab("live")} className="btn-outline w-full justify-center !py-2"><Icon name="play" className="w-3.5 h-3.5 text-violet-600" />Start a live game</button>} />
+            <UseCard i={2} tile="tile-lagoon" icon="phone" title="Practice app"
+              blurb="Students study it offline on their phones. Nothing is scored."
+              status={settings.practice_enabled
+                ? <span className="inline-flex items-center gap-1.5 text-teal-700 font-medium"><span className="w-2 h-2 rounded-full bg-teal-500" />On the practice app</span>
+                : <span className="text-gray-400">Off</span>}
+              action={<button onClick={() => setTab("practice")} className="btn-outline w-full justify-center !py-2">
                 {settings.practice_enabled ? "Show the QR code" : "Set it up"}
-              </button>
-            </div>
+              </button>} />
           </div>
         </div>
       )}
