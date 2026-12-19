@@ -2,6 +2,13 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Bundled font families (see layout.tsx) */
+:root {
+  --font-sans: "Inter Variable";
+  --font-display: "Bricolage Grotesque";
+  --font-mono: "JetBrains Mono";
+}
+
 /* ─────────────────────────────────────────────────────────────── base ── */
 @layer base {
   :root {

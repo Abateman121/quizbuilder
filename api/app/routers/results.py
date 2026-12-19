@@ -243,7 +243,7 @@ async def export_csv(
     )
     for s in sessions:
         by_q = {a.question_id: a for a in s.answers}
-        cells = []
+        cells: list[str | float] = []
         for qid in q_order:
             a = by_q.get(qid)
             if a is None:
